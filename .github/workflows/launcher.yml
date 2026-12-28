@@ -10,7 +10,7 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, flag: --win, file: AXION-Launcher-Setup.exe }
-          - { os: macos-latest, flag: --mac, file: AXION-Launcher.dmg }
+          - { os: macos-15-intel, flag: --mac, file: AXION-Launcher.dmg }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
