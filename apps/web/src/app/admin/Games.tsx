@@ -60,9 +60,11 @@ function Builds({ game }: { game: Game }) {
   const { run, note, busy } = useAction();
   const [files, setFiles] = useState<{ path: string; file: File }[]>([]);
   const [progress, setProgress] = useState('');
+  const [platform, setPlatform] = useState<'windows' | 'mac'>('windows');
+  const runnable = (p: string) => platform === 'mac' ? /\.app\/Contents\/MacOS\/[^/]+$/.test(p) : p.toLowerCase().endsWith('.exe');
   return <>
     <h2>Versions and game files</h2>
-    <ul className="rows">{data?.map((v) => <li key={v.id}><span>{v.version} <small>{v.files.length} files, {v.published ? 'published' : 'draft'}</small></span>{!v.published && <button className="link" onClick={() => run(async () => { await api(`manage/versions/${v.id}/publish`, 'POST'); await reload(); return 'Version published.'; })}>Publish</button>}</li>)}</ul>
+    <ul className="rows">{data?.map((v) => <li key={v.id}><span>{v.version} <small>{PLATFORM_LABEL[v.platform ?? 'windows']}, {v.files.length} files, {v.published ? 'published' : 'draft'}</small></span>{!v.published && <button className="link" onClick={() => run(async () => { await api(`manage/versions/${v.id}/publish`, 'POST'); await reload(); return 'Version published.'; })}>Publish</button>}</li>)}</ul>
     <form className="stack" onSubmit={(e) => { const f = form(e); run(async () => {
       const list = [];
       for (const [i, x] of files.entries()) { setProgress(`Checksum ${i + 1}/${files.length}`); list.push({ path: x.path, size: x.file.size, sha256: hex(await crypto.subtle.digest('SHA-256', await x.file.arrayBuffer())) }); }
@@ -71,8 +73,10 @@ function Builds({ game }: { game: Game }) {
       setProgress(''); await reload(); return 'Uploaded. Press Publish to release it.';
     }); }}>
       <label>Version<input name="version" placeholder="1.0.0" pattern="\d+\.\d+\.\d+" required /></label>
-      <label>Game folder<input type="file" multiple ref={(el) => { el?.setAttribute('webkitdirectory', ''); }} onChange={(e) => setFiles([...(e.target.files ?? [])].map((file) => ({ file, path: file.webkitRelativePath.split('/').slice(1).join('/') || file.name })))} /></label>
-      <label>Executable<select name="entry" required>{files.filter((f) => f.path.toLowerCase().endsWith('.exe')).map((f) => <option key={f.path}>{f.path}</option>)}</select></label>
+      <label>Platform<select name="platform" value={platform} onChange={(e) => setPlatform(e.target.value as 'windows' | 'mac')}><option value="windows">Windows</option><option value="mac">macOS</option></select></label>
+      {platform === 'mac' && <p><small>Choose the folder that contains your .app, not the .app itself.</small></p>}
+      <label>Game folder<input type="file" multiple ref={(el) => { el?.setAttribute('webkitdirectory', ''); }} onChange={(e) => setFiles([...(e.target.files ?? [])].filter((file) => file.name !== '.DS_Store').map((file) => ({ file, path: file.webkitRelativePath.split('/').slice(1).join('/') || file.name })))} /></label>
+      <label>Executable<select name="entry" required>{files.filter((f) => runnable(f.path)).map((f) => <option key={f.path}>{f.path}</option>)}</select></label>
       <label>Changelog<textarea name="changelog" rows={5} required /></label>
       <button className="btn" disabled={busy || !files.length}>Upload version</button>{progress && <p role="status">{progress}</p>}{note}
     </form>

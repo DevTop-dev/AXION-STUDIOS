@@ -2,7 +2,7 @@
 import { randomUUID, createPrivateKey, sign } from 'node:crypto';
 import type { Store, Blobs } from './store.ts';
 import { welcome, mailReply } from './comms.ts';
-import { PLATFORMS, isAdmin, type User, type Game, type Version, type News, type Ticket, type Role, type BuildFile } from '../../../../../packages/shared/src/index.ts';
+import { PLATFORMS, isAdmin, type User, type Game, type Version, type News, type Ticket, type Role, type BuildFile, type Platform } from '../../../../../packages/shared/src/index.ts';
 
 export class ApiError extends Error { status: number; constructor(status: number, msg: string) { super(msg); this.status = status; } }
 export type Identity = { uid: string; email: string; verified: boolean; authTime: number; codeRequired: boolean };
@@ -145,12 +145,14 @@ export function safePath(p: unknown): string {
   if (bad) fail(400, `File name not allowed: ${s}`);
   return s;
 }
+const buildPlatform = (v: Pick<Version, 'platform'>): Platform => v.platform ?? 'windows';
 const blobPath = (v: Pick<Version, 'gameId' | 'id'>, p: string) => `builds/${v.gameId}/${v.id}/${p}`;
 export async function createVersion(c: Ctx, gameId: string, b: any) {
   const g = await manageable(c, gameId);
   const version = str(b.version, 'version', 20, 1);
   if (!/^\d+\.\d+\.\d+$/.test(version)) fail(400, 'Version format: 1.0.0');
-  if ((await c.store.list<Version>('versions', { gameId })).some((v) => v.version === version)) fail(409, 'This version already exists.');
+  const platform: Platform = b.platform === 'mac' ? 'mac' : 'windows';
+  if ((await c.store.list<Version>('versions', { gameId })).some((v) => v.version === version && buildPlatform(v) === platform)) fail(409, 'This version already exists for this platform.');
   if (!Array.isArray(b.files) || !b.files.length || b.files.length > 2000) fail(400, '1-2000 files required.');
   const files: BuildFile[] = b.files.map((f: any) => {
     if (!Number.isSafeInteger(f.size) || f.size < 0) fail(400, 'Invalid file size.');
@@ -159,8 +161,9 @@ export async function createVersion(c: Ctx, gameId: string, b: any) {
   });
   if (new Set(files.map((f) => f.path.toLowerCase())).size !== files.length) fail(400, 'Duplicate file name.');
   const entry = safePath(b.entry);
-  if (!entry.toLowerCase().endsWith('.exe') || !files.some((f) => f.path === entry)) fail(400, 'The executable must be one of the uploaded .exe files.');
-  const v: Version = { id: randomUUID(), gameId: g.id, version, changelog: str(b.changelog, 'changelog', 5000, 1), entry, files, published: false, createdAt: Date.now() };
+  const runnable = platform === 'mac' ? /\.app\/Contents\/MacOS\/[^/]+$/.test(entry) : entry.toLowerCase().endsWith('.exe');
+  if (!runnable || !files.some((f) => f.path === entry)) fail(400, platform === 'mac' ? 'The executable must be an uploaded file inside YourGame.app/Contents/MacOS.' : 'The executable must be one of the uploaded .exe files.');
+  const v: Version = { id: randomUUID(), gameId: g.id, platform, version, changelog: str(b.changelog, 'changelog', 5000, 1), entry, files, published: false, createdAt: Date.now() };
   await c.store.set('versions', v.id, v);
   await audit(c, 'version.create', `${g.title} ${version}`);
   return { id: v.id, uploads: await Promise.all(files.map(async (f) => ({ path: f.path, url: await c.blobs.uploadUrl(blobPath(v, f.path), 'application/octet-stream') }))) };
@@ -182,15 +185,16 @@ export async function versions(store: Store, gameId: string, all = false) {
 }
 
 /* ---------- launcher ---------- */
-async function playable(c: Ctx, gameId: string) {
+async function playable(c: Ctx, gameId: string, platform?: Platform) {
   const g = await c.store.get<Game>('games', gameId);
   if (!g || !g.published || g.status !== 'available') fail(404, 'This game is not available.');
-  const v = (await versions(c.store, gameId)).find((x) => x.version === g!.currentVersion) ?? fail(404, 'No downloadable version yet.');
+  // newest published build for the asking platform
+  const v = (await versions(c.store, gameId)).find((x) => !platform || buildPlatform(x) === platform) ?? fail(404, platform === 'mac' ? 'No macOS version yet.' : 'No downloadable version yet.');
   return { g: g!, v };
 }
-export async function manifest(c: Ctx, gameId: string) {
+export async function manifest(c: Ctx, gameId: string, platform: Platform = 'windows') {
   const u = requireVerified(c);
-  const { g, v } = await playable(c, gameId);
+  const { g, v } = await playable(c, gameId, platform);
   const key = `${u.id}_${g.id}`;
   if (!(await c.store.get('library', key))) await c.store.set('library', key, { userId: u.id, gameId: g.id, addedAt: Date.now(), lastPlayedAt: 0 });
   const dl = `${u.id}_${v.id}`; // each user counts once per version

@@ -52,7 +52,7 @@ app.whenReady().then(() => {
       const base = { settings, installed: engine().installed(), signedIn: session.hasSaved() };
       if (!base.signedIn) return base;
       try {
-        const catalog = await session.api('launcher/catalog');
+        const catalog = await session.api(`launcher/catalog${process.platform === 'darwin' ? '/mac' : ''}`);
         if (settings.autoUpdate) for (const g of catalog.games) { const i = base.installed[g.id]; if (i && g.version && i.version !== g.version && g.status === 'available' && !jobs.has(g.id)) enqueue(g.id, g.title); }
         return { ...base, catalog };
       } catch (e) { return { ...base, error: e.message }; }

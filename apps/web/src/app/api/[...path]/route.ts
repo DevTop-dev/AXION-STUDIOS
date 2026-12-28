@@ -73,21 +73,22 @@ const routes: [string, RegExp, H][] = [
     authBase: isMemory() ? `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com` : 'https://identitytoolkit.googleapis.com',
     tokenBase: isMemory() ? `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/securetoken.googleapis.com` : 'https://securetoken.googleapis.com',
   })],
-  ['GET', /^launcher\/catalog$/, async (c) => {
+  ['GET', /^launcher\/catalog(?:\/(mac))?$/, async (c, [os]) => {
+    const platform = os === 'mac' ? 'mac' : 'windows';
     const me = S.requireUser(c);
     const lib = await c.store.list<any>('library', { userId: me.id });
     const games = await S.listGames(c);
     return {
       user: { username: me.username, email: me.email, avatar: mediaUrl(me.avatar) },
       games: await Promise.all(games.map(async (g) => {
-        const vs = await S.versions(c.store, g.id);
-        return { id: g.id, slug: g.slug, title: g.title, tagline: g.tagline, status: g.status, featured: g.featured, version: g.currentVersion, platforms: g.platforms, cover: mediaUrl(g.cover),
+        const vs = (await S.versions(c.store, g.id)).filter((v) => (v.platform ?? 'windows') === platform);
+        return { id: g.id, slug: g.slug, title: g.title, tagline: g.tagline, status: g.status, featured: g.featured, version: vs[0]?.version ?? '', platforms: g.platforms, cover: mediaUrl(g.cover),
           lastPlayedAt: lib.find((l) => l.gameId === g.id)?.lastPlayedAt ?? 0, patchNotes: vs.map((v) => ({ version: v.version, changelog: v.changelog })),
-          size: vs.find((v) => v.version === g.currentVersion)?.files.reduce((n, f) => n + f.size, 0) ?? 0 };
+          size: vs[0]?.files.reduce((n, f) => n + f.size, 0) ?? 0 };
       })),
     };
   }],
-  ['GET', /^launcher\/manifest\/([\w-]+)$/, (c, [id]) => S.manifest(c, id!)],
+  ['GET', /^launcher\/manifest\/([\w-]+)(?:\/(mac))?$/, (c, [id, os]) => S.manifest(c, id!, os === 'mac' ? 'mac' : 'windows')],
   ['POST', /^launcher\/ticket\/([\w-]+)$/, async (c, [id]) => {
     const key = process.env.LAUNCH_PRIVATE_KEY?.replace(/\\n/g, '\n');
     if (!key) throw new S.ApiError(503, 'The launch key is not configured on the server.');

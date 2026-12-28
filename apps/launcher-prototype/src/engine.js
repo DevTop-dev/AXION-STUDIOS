@@ -45,7 +45,7 @@ function createEngine({ stateDir, libraryDir, api }) {
 
   /** Install, update and repair in one: downloads only missing or changed files. Can be paused and resumed. */
   async function install(gameId, title, signal, onProgress = () => {}) {
-    const m = await api(`launcher/manifest/${checkId(gameId)}`);
+    const m = await api(`launcher/manifest/${checkId(gameId)}${process.platform === 'darwin' ? '/mac' : ''}`);
     const state = load();
     const old = state[gameId];
     const dir = old?.dir ?? path.join(libraryDir, gameId);
@@ -107,6 +107,8 @@ function createEngine({ stateDir, libraryDir, api }) {
     if ((await verify(gameId)).length) throw new Error('Corrupted or modified files. Run Verify and repair.');
     const { ticket } = await api(`launcher/ticket/${gameId}`, 'POST');
     const exe = inside(g.dir, g.entry);
+    // downloaded files carry no executable bit on macOS
+    if (process.platform !== 'win32') await fsp.chmod(exe, 0o755);
     await new Promise((res, rej) => {
       const p = spawn(exe, [], { cwd: path.dirname(exe), detached: true, stdio: 'ignore', env: { ...process.env, AXION_TICKET: ticket } });
       p.once('spawn', () => { p.unref(); res(); });

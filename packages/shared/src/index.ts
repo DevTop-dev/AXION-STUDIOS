@@ -20,6 +20,8 @@ export interface Game {
 export interface BuildFile { path: string; size: number; sha256: string }
 export interface Version {
   id: string; gameId: string; version: string; changelog: string; entry: string;
+  /** Builds uploaded before macOS support have no value and are Windows builds. */
+  platform?: Platform;
   files: BuildFile[]; published: boolean; createdAt: number; publishedAt?: number;
 }
 export interface News {

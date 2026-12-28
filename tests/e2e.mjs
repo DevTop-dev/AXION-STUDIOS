@@ -205,4 +205,17 @@ assert.ok((await (await fetch(`${SITE}/support`)).text()).includes('Question one
 assert.equal((await must(dev.token, `manage/games/${game.id}`, 'PUT', { ...input, studioRating: 5 })).studioRating, 0);
 assert.equal((await must(admin.token, `manage/games/${game.id}`, 'PUT', { ...input, studioRating: 4.5 })).studioRating, 4.5);
 ok('admin edits site text and the studio rating; a Game Builder cannot');
+{
+  const app = 'Game.app/Contents/MacOS/Game';
+  const body = { platform: 'mac', version: '1.0.0', changelog: 'mac', files: [{ path: app, size: exe.length, sha256: sha(exe) }] };
+  assert.equal((await call(dev.token, `manage/games/${game.id}/versions`, 'POST', { ...body, entry: app, files: [{ path: 'game.exe', size: 1, sha256: sha('a') }] })).status, 400);
+  const before = await must(dev.token, `launcher/manifest/${game.id}/mac`).catch(() => null);
+  assert.equal(before, null);
+  const m = await must(dev.token, `manage/games/${game.id}/versions`, 'POST', { ...body, entry: app });
+  for (const u of m.uploads) await fetch(u.url, { method: 'PUT', body: exe });
+  await must(dev.token, `manage/versions/${m.id}/publish`, 'POST');
+  assert.equal((await must(dev.token, `launcher/manifest/${game.id}/mac`)).entry, app);
+  assert.equal((await must(dev.token, `launcher/manifest/${game.id}`)).entry, 'game.exe');
+}
+ok('macOS and Windows builds are served separately');
 console.log(`\n${passed} test groups passed.`);
