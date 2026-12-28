@@ -1,1 +1,59 @@
-{"name":"axion-launcher","productName":"AXION Launcher","version":"0.1.0","description":"AXION STUDIOS game launcher","author":"AXION STUDIOS","main":"src/main.js","private":true,"scripts":{"start":"electron .","dist":"electron-builder --win --x64"},"build":{"appId":"studio.axion.launcher","productName":"AXION Launcher","files":["src/**","config.json","package.json"],"protocols":{"name":"AXION","schemes":["axion"]},"win":{"target":["portable"],"signAndEditExecutable":false},"portable":{"artifactName":"AxionLauncher-${version}.${ext}"}},"devDependencies":{"electron":"^45.8.2","electron-builder":"^26.18.0"}}
+{
+  "name": "axion-launcher",
+  "productName": "AXION Launcher",
+  "version": "0.1.0",
+  "description": "AXION STUDIOS game launcher",
+  "author": "AXION STUDIOS",
+  "main": "src/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --publish never"
+  },
+  "build": {
+    "appId": "studio.axion.launcher",
+    "productName": "AXION Launcher",
+    "files": [
+      "src/**",
+      "config.json",
+      "package.json"
+    ],
+    "protocols": {
+      "name": "AXION",
+      "schemes": [
+        "axion"
+      ]
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "artifactName": "AXION-Launcher-Setup.${ext}"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "category": "public.app-category.games",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "artifactName": "AXION-Launcher.${ext}"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  }
+}

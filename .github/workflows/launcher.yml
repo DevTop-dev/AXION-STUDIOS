@@ -1,0 +1,41 @@
+name: Launcher installers
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['apps/launcher-prototype/**', '.github/workflows/launcher.yml']
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, flag: --win, file: AXION-Launcher-Setup.exe }
+          - { os: macos-latest, flag: --mac, file: AXION-Launcher.dmg }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: apps/launcher-prototype
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm run dist -- ${{ matrix.flag }}
+      - uses: actions/upload-artifact@v4
+        with: { name: '${{ matrix.file }}', path: 'apps/launcher-prototype/dist/${{ matrix.file }}', if-no-files-found: error }
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { merge-multiple: true }
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "launcher-${{ github.run_number }}" AXION-Launcher-Setup.exe AXION-Launcher.dmg \
+            --target "$GITHUB_SHA" --latest --title "AXION Launcher (build ${{ github.run_number }})" \
+            --notes "Windows and macOS installers. The builds are not code signed yet."
