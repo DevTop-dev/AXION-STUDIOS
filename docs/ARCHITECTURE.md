@@ -22,11 +22,8 @@
 | Signed manifests and launcher updates | Required | Not yet | 5 |
 | Installers, code signing, notarisation | Required | Not yet | 4-6 |
 
-## Decision: Firebase or PostgreSQL
-Firebase was requested first; the specification recommends PostgreSQL + Prisma with S3-compatible storage.
-- Keep Firebase: working and tested against the emulator now, little server upkeep.
-- Move to PostgreSQL: relational queries and statistics fit better; needs a database host, object storage and our own or a third-party auth.
-The `Store` and `Blobs` interfaces keep the business rules separate, but auth would also have to be replaced.
+## Decision: Firebase
+The owner chose Firebase (Authentication with email/password and Google, Firestore, Storage) over the specification's PostgreSQL + S3.
 
 ## Target layout
 `apps/web`, `apps/api`, `apps/launcher` (Tauri), `packages/shared`, `infrastructure`.
