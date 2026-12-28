@@ -33,8 +33,8 @@ function createSession({ getServer, vault }) {
     vault.write({ refresh: d.refresh_token, server: c.server });
     return idToken;
   }
-  async function api(p, method = 'GET') {
-    const r = await fetch(`${server()}/api/${p}`, { method, headers: { Authorization: `Bearer ${await token()}` } });
+  async function api(p, method = 'GET', body) {
+    const r = await fetch(`${server()}/api/${p}`, { method, headers: { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error ?? `Server error (${r.status})`);
     return d;

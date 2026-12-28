@@ -3,5 +3,6 @@ import Catalog from './Catalog';
 import { Head } from '@/components/Shared';
 export const metadata = { title: 'Games' };
 export default async function Games() {
-  return <><Head title="Games">All our games in one place, for Windows and macOS.</Head><Catalog games={await data.games()} /></>;
+  const t = await data.content();
+  return <><Head title={t['games.title']}>{t['games.intro']}</Head><Catalog games={await data.games()} /></>;
 }

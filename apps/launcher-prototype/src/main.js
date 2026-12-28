@@ -57,7 +57,12 @@ app.whenReady().then(() => {
         return { ...base, catalog };
       } catch (e) { return { ...base, error: e.message }; }
     },
-    login: async (email, password) => session.login(email, password),
+    login: async (email, password) => {
+      await session.login(email, password);
+      if (!(await session.api('me')).codeRequired) return 'ok';
+      await session.api('auth/code', 'POST'); return 'code';
+    },
+    verifyCode: async (code) => { await session.api('auth/code/verify', 'POST', { code }); },
     logout: async () => { for (const j of jobs.values()) j.controller?.abort(); jobs.clear(); session.logout(); },
     install: async (id, title) => enqueue(id, title),
     pause: async (id) => { const j = jobs.get(id); if (!j) return; if (j.status === 'running') j.controller.abort(); else j.status = 'paused'; send(); },

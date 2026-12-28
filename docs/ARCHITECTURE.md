@@ -3,7 +3,7 @@
 ## Current
 - **Web** (Next.js, TypeScript): public pages are server-rendered; account and dashboard pages call `/api/*`.
 - **API**: route handlers inside the web app. All rules live in `apps/web/src/lib/server/services.ts`.
-- **Data**: Firestore behind the `Store` interface, files in Cloud Storage behind `Blobs`. Clients never access either directly; rules deny everything.
+- **Data**: Firestore behind the `Store` interface, files in an S3-compatible bucket (Backblaze B2) behind `Blobs`, email through Resend. Clients never access either directly; rules deny everything.
 - **Auth**: Firebase Authentication (email/password and Google, password hashing, email verification, reset, sessions). ID tokens are verified on every request.
 - **Roles**: owner > admin > developer > user. Only the owner changes the owner or grants admin.
 - **Distribution**: per-file SHA-256 manifest, short-lived signed URLs, ES256 launch ticket checked by the game.
@@ -23,7 +23,7 @@
 | Installers, code signing, notarisation | Required | Not yet | 4-6 |
 
 ## Decision: Firebase
-The owner chose Firebase (Authentication with email/password and Google, Firestore, Storage) over the specification's PostgreSQL + S3.
+The owner chose Firebase (Authentication with email/password and Google, Firestore) over the specification's PostgreSQL. Files are on Backblaze B2 because Firebase Storage needs the paid plan.
 
 ## Target layout
 `apps/web`, `apps/api`, `apps/launcher` (Tauri), `packages/shared`, `infrastructure`.

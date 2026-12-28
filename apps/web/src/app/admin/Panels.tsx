@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, form, uploadImage, useAction, useSession } from '@/lib/client';
 import { date, Empty } from '@/components/Shared';
-import { isAdmin, KIND_LABEL, ROLE_LABEL, type News, type Ticket, type User } from '@/lib/types';
+import { CONTENT, withDefaults, isAdmin, KIND_LABEL, ROLE_LABEL, type News, type Ticket, type User } from '@/lib/types';
 
 export function useLoad<T>(path: string) {
   const [data, setData] = useState<T | null>(null);
@@ -46,6 +46,7 @@ export function NewsAdmin() {
   const { data, reload } = useLoad<News[]>('admin/news');
   const { run, note, busy } = useAction();
   const [edit, setEdit] = useState<Partial<News> | null>(null);
+  const [send, setSend] = useState<News | null>(null);
   if (edit) return <form className="stack" key={edit.id ?? 'new'} onSubmit={(e) => { const f = form(e); run(async () => { await api(edit.id ? `admin/news/${edit.id}` : 'admin/news', edit.id ? 'PUT' : 'POST', { ...f, cover: edit.cover ?? '', published: f.published === 'on' }); await reload(); setEdit(null); }); }}>
     <h1>{edit.id ? 'Edit article' : 'New article'}</h1>
     <label>Title<input name="title" defaultValue={edit.title} required /></label>
@@ -56,20 +57,47 @@ export function NewsAdmin() {
     <label className="check"><input type="checkbox" name="published" defaultChecked={edit.published} />Published</label>
     <div className="actions"><button className="btn" disabled={busy}>Save article</button><button type="button" className="btn ghost" onClick={() => setEdit(null)}>Cancel</button></div>{note}
   </form>;
+  if (send) return <form className="stack" onSubmit={(e) => { const f = form(e); const who = f.to === 'one' ? f.username!.trim() : ''; if (f.to === 'one' && !who) return; if (!confirm(who ? `Email this article to ${who}?` : 'Email this article to everyone who agreed to receive news?')) return; run(async () => { const r = await api(`admin/news/${send.id}/send`, 'POST', { subject: f.subject, username: who }); return `Sent: ${r.sent}. Already had it: ${r.already}.${r.left ? ` ${r.left} left: the free plan is limited per day, press Send again tomorrow.` : ''}`; }); }}>
+    <h1>Email: {send.title}</h1>
+    <label>Subject<input name="subject" defaultValue={send.title} required maxLength={150} /></label>
+    <label>Send to<select name="to"><option value="all">Everyone who agreed to emails</option><option value="one">One user</option></select></label>
+    <label>Username (for one user)<input name="username" /></label>
+    <div className="actions"><button className="btn" disabled={busy}>Send email</button><button type="button" className="btn ghost" onClick={() => setSend(null)}>Back</button></div>{note}
+  </form>;
   return <><h1>News</h1><button className="btn" onClick={() => setEdit({})}>New article</button>{note}
     {data && !data.length && <Empty title="No articles yet" />}
-    <ul className="rows">{data?.map((n) => <li key={n.id}><span>{n.title} <small>{n.published ? date(n.publishedAt) : 'draft'}</small></span><span><button className="link" onClick={() => setEdit(n)}>Edit</button> <button className="link" onClick={() => confirm(`Delete: ${n.title}?`) && run(async () => { await api(`admin/news/${n.id}`, 'DELETE'); await reload(); })}>Delete</button></span></li>)}</ul></>;
+    <ul className="rows">{data?.map((n) => <li key={n.id}><span>{n.title} <small>{n.published ? date(n.publishedAt) : 'draft'}</small></span><span>{n.published && <button className="link" onClick={() => setSend(n)}>Email it</button>} <button className="link" onClick={() => setEdit(n)}>Edit</button> <button className="link" onClick={() => confirm(`Delete: ${n.title}?`) && run(async () => { await api(`admin/news/${n.id}`, 'DELETE'); await reload(); })}>Delete</button></span></li>)}</ul></>;
 }
 export function Tickets() {
   const { data, reload } = useLoad<Ticket[]>('admin/tickets');
   const { run, note } = useAction();
-  return <><h1>Tickets</h1>{note}{data && !data.length && <Empty title="No tickets" />}
-    {data?.map((t) => <details key={t.id}><summary>{t.subject} ({t.category}, {t.status})</summary><p><small>{t.email}, {date(t.createdAt)}{!t.userId && ' (guest: reply by email)'}</small></p>
+  return <><h1>Support requests</h1>{note}{data && !data.length && <Empty title="No tickets" />}
+    {data?.map((t) => <details key={t.id}><summary>{t.subject} ({t.category}, {t.status})</summary><p><small>{t.email}, {date(t.createdAt)}{!t.userId && ' (guest)'}</small></p>
       {t.messages.map((m, i) => <p key={i} className="prose"><strong>{m.from === 'staff' ? 'Support' : 'User'}:</strong> {m.body}</p>)}
-      <form className="stack" onSubmit={(e) => { const el = e.currentTarget; const f = form(e); run(async () => { await api(`tickets/${t.id}`, 'POST', f); el.reset(); await reload(); return 'Saved.'; }); }}>
-        <label>Reply<textarea name="body" rows={3} /></label><label>Status<select name="status" defaultValue="answered"><option value="open">open</option><option value="answered">answered</option><option value="closed">closed</option></select></label><button className="btn small">Save</button></form></details>)}</>;
+      <form className="stack" onSubmit={(e) => { const el = e.currentTarget; const f = form(e); run(async () => { const r = await api(`tickets/${t.id}`, 'POST', f); el.reset(); await reload(); return r.emailed ? `Sent to ${t.email} from the support address.` : f.body ? 'Saved, but no email was sent: email is not set up.' : 'Saved.'; }); }}>
+        <label>Reply<textarea name="body" rows={3} /></label><label>Status<select name="status" defaultValue="answered"><option value="open">open</option><option value="answered">answered</option><option value="closed">closed</option></select></label><button className="btn small">Respond</button></form></details>)}</>;
 }
 export function Audit() {
   const { data } = useLoad<any>('admin/analytics');
   return <><h1>Audit log</h1><div className="scroll"><table><thead><tr><th>Time</th><th>Who</th><th>Action</th><th>Target</th></tr></thead><tbody>{data?.audit.map((a: any) => <tr key={a.id}><td>{new Date(a.at).toLocaleString('en-US')}</td><td>{a.actor}</td><td>{a.action}</td><td>{a.target}</td></tr>)}</tbody></table></div></>;
+}
+
+export function SiteText() {
+  const { data, error, reload } = useLoad<Record<string, string>>('admin/content');
+  const { run, note, busy } = useAction();
+  if (!data) return <p>{error || 'Loading…'}</p>;
+  const values = withDefaults(data);
+  return <form className="stack" onSubmit={(e) => { const f = form(e); run(async () => { await api('admin/content', 'PUT', f); await reload(); return 'Saved. The website shows the new text now.'; }); }}>
+    <h1>Site text</h1><p>Empty a field and save to get the original text back.</p>
+    {Object.entries(CONTENT).map(([k, [label]]) => <label key={k}>{label}<textarea name={k} rows={k === 'support.faq' ? 14 : values[k as keyof typeof values].length > 70 ? 3 : 1} defaultValue={values[k as keyof typeof values]} /></label>)}
+    <button className="btn" disabled={busy}>Save all text</button>{note}
+  </form>;
+}
+export function Setup() {
+  const { data, error } = useLoad<any>('admin/setup');
+  const { run, note, busy } = useAction();
+  if (!data) return <p>{error || 'Loading…'}</p>;
+  return <><h1>Setup</h1><ul className="rows">{[['Email sending', data.mail], ['File storage', data.storage], ['Game launch key', data.launchKey]].map(([l, ok]) => <li key={l as string}><span>{l}</span><span>{ok ? 'Connected' : 'Not set up'}</span></li>)}</ul>
+    <p>Run this once after file storage is connected, so the browser may upload files.</p>
+    <button className="btn" disabled={busy || !data.storage} onClick={() => run(async () => { await api('admin/setup/storage', 'POST'); return 'Uploads are allowed from this website.'; })}>Allow uploads</button>{note}</>;
 }

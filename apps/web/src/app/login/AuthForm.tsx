@@ -1,8 +1,8 @@
 'use client';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { createUserWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, deleteUser, GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
-import { api, fbAuth, form, useAction, useSession } from '@/lib/client';
+import { createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithEmailAndPassword, deleteUser, GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
+import { api, verifyEmail, fbAuth, form, useAction, useSession } from '@/lib/client';
 
 export default function AuthForm({ mode }: { mode: 'login' | 'signup' | 'forgot' }) {
   const { run, busy, note } = useAction();
@@ -14,8 +14,8 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' | 'forgot'
     if (mode === 'login') { await signInWithEmailAndPassword(auth, f.email!, f.password!); await refresh(); router.push('/account'); return; }
     if (f.password!.length < 8) throw new Error('The password needs at least 8 characters.');
     const { user } = await createUserWithEmailAndPassword(auth, f.email!, f.password!);
-    try { await api('me', 'POST', { username: f.username }); } catch (e) { await deleteUser(user); throw e; }
-    await sendEmailVerification(user); await refresh(); router.push('/account');
+    try { await api('me', 'POST', { username: f.username, newsletter: f.newsletter === 'on' }); } catch (e) { await deleteUser(user); throw e; }
+    await verifyEmail(); await refresh(); router.push('/account');
   });
   const google = () => run(async () => {
     const provider = new GoogleAuthProvider();
@@ -31,6 +31,7 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' | 'forgot'
         {mode === 'signup' && <label>Username<input name="username" required minLength={3} maxLength={20} pattern="[A-Za-z0-9_]+" autoComplete="username" /></label>}
         <label>Email<input name="email" type="email" required autoComplete="email" /></label>
         {mode !== 'forgot' && <label>Password<input name="password" type="password" required minLength={mode === 'signup' ? 8 : 1} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} /></label>}
+        {mode === 'signup' && <label className="check"><input type="checkbox" name="newsletter" />Email me news and updates from AXION STUDIOS</label>}
         <button className="btn" disabled={busy}>{mode === 'forgot' ? 'Send email' : title}</button>{note}
       </form>
       {mode !== 'forgot' && <><p className="or">or</p><button type="button" className="btn ghost google" disabled={busy} onClick={google}>Continue with Google</button></>}

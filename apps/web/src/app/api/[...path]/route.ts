@@ -3,6 +3,9 @@ import { backend, isConfigured, isMemory } from '@/lib/server/context';
 import { adminAuth } from '@/lib/server/firebase';
 import { memoryFiles } from '@/lib/server/memory';
 import * as S from '@/lib/server/services';
+import * as M from '@/lib/server/comms';
+import { mailReady, outbox, siteUrl } from '@/lib/server/mail';
+import { setCors, storageReady } from '@/lib/server/s3';
 import { mediaUrl, type User } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -13,19 +16,32 @@ async function context(req: NextRequest): Promise<S.Ctx> {
   const token = req.headers.get('authorization')?.match(/^Bearer (.+)$/)?.[1];
   if (!token) return { store, blobs, me: null, identity: null };
   const t = await adminAuth().verifyIdToken(token, true).catch(() => { throw new S.ApiError(401, 'Session expired, please sign in again.'); });
-  return { store, blobs, identity: { uid: t.uid, email: t.email ?? '', verified: !!t.email_verified }, me: await store.get<User>('users', t.uid) };
+  let me = await store.get<User>('users', t.uid);
+  // password sign-ins need the emailed code once per session; Google already checks the person
+  const codeRequired = !!me && mailReady() && t.firebase.sign_in_provider === 'password' && !(await store.get('sessions', M.sessionId(t.uid, t.auth_time)));
+  const verified = !!t.email_verified;
+  // the studio's own address becomes the owner, but only after proving it receives mail there
+  const owner = process.env.OWNER_EMAIL?.toLowerCase();
+  if (me && owner && verified && !codeRequired && me.role !== 'owner' && t.email?.toLowerCase() === owner) {
+    await store.update('users', me.id, { role: 'owner' }); me = { ...me, role: 'owner' };
+  }
+  return { store, blobs, identity: { uid: t.uid, email: t.email ?? '', verified, authTime: t.auth_time, codeRequired }, me };
 }
 
 type H = (c: S.Ctx, p: string[], body: any, q: URLSearchParams) => Promise<unknown>;
 const routes: [string, RegExp, H][] = [
-  ['GET', /^me$/, async (c) => ({ user: c.me, verified: !!c.identity?.verified })],
-  ['POST', /^me$/, async (c, _, b) => {
-    const u = await S.register(c, b.username);
-    // local test mode only: appoints the first admin (in production use scripts/make-admin.mjs)
-    if (isMemory() && u.email === process.env.DEV_ADMIN_EMAIL) { await c.store.update('users', u.id, { role: 'owner' }); return { ...u, role: 'owner' }; }
-    return u;
-  }],
+  ['GET', /^me$/, async (c) => ({ user: c.me, verified: !!c.identity?.verified, codeRequired: !!c.identity?.codeRequired, mail: mailReady() })],
+  ['POST', /^me$/, (c, _, b) => S.register(c, b.username, b.newsletter)],
   ['PATCH', /^me$/, (c, _, b) => S.updateProfile(c, b)],
+  ['POST', /^auth\/code$/, (c) => M.sendLoginCode(c)],
+  ['POST', /^auth\/code\/verify$/, (c, _, b) => M.verifyLoginCode(c, b.code)],
+  ['POST', /^auth\/verify-email$/, (c) => M.sendVerification(c, (email) => adminAuth().generateEmailVerificationLink(email))],
+  ['POST', /^unsubscribe$/, (c, _, b) => M.unsubscribe(c, b)],
+  ['POST', /^admin\/news\/([\w-]+)\/send$/, (c, [id], b) => M.sendNews(c, id!, b)],
+  ['GET', /^admin\/content$/, async (c) => { S.requireRole(c, 'admin'); return (await c.store.get('content', 'site')) ?? {}; }],
+  ['PUT', /^admin\/content$/, (c, _, b) => M.saveContent(c, b)],
+  ['GET', /^admin\/setup$/, async (c) => { S.requireRole(c, 'admin'); return { mail: mailReady(), storage: isMemory() || storageReady(), launchKey: !!process.env.LAUNCH_PRIVATE_KEY }; }],
+  ['POST', /^admin\/setup\/storage$/, async (c) => { S.requireRole(c, 'admin'); if (!storageReady()) throw new S.ApiError(503, 'File storage is not configured yet.'); await setCors(siteUrl()); }],
   ['GET', /^me\/data$/, (c) => S.myData(c)],
   ['POST', /^uploads$/, (c, _, b) => S.imageUpload(c, b)],
   ['POST', /^wishlist\/([\w-]+)$/, async (c, [id]) => ({ added: await S.toggleWishlist(c, id!) })],
@@ -84,6 +100,7 @@ async function handle(req: NextRequest, { params }: { params: Promise<{ path: st
   const joined = path.join('/');
   if (!isConfigured()) return NextResponse.json({ error: 'The backend is not connected yet (Firebase settings are missing).' }, { status: 503 });
 
+  if (joined === 'dev-outbox' && isMemory()) return NextResponse.json(outbox);
   if (joined === 'dev-blob' && isMemory()) {
     const p = req.nextUrl.searchParams.get('p') ?? '';
     const headers = { 'Access-Control-Allow-Origin': '*' };

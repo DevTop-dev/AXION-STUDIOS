@@ -1,6 +1,6 @@
 'use client';
 import { initializeApp, getApps } from 'firebase/app';
-import { getAuth, connectAuthEmulator, onAuthStateChanged, type Auth } from 'firebase/auth';
+import { getAuth, connectAuthEmulator, onAuthStateChanged, sendEmailVerification, type Auth } from 'firebase/auth';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { User } from './types';
 
@@ -25,26 +25,33 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown)
   return data as T;
 }
 export async function uploadImage(file: File, scope: 'avatar' | 'news' | 'game', gameId?: string) {
-  if (file.size > 8 * 1024 * 1024) throw new Error('Images can be at most 8 MB.');
+  const video = file.type.startsWith('video/');
+  if (file.size > (video ? 200 : 8) * 1024 * 1024) throw new Error(video ? 'Videos can be at most 200 MB.' : 'Images can be at most 8 MB.');
   const { path, url } = await api('uploads', 'POST', { scope, gameId, contentType: file.type });
   const r = await fetch(url, { method: 'PUT', headers: { 'Content-Type': file.type }, body: file });
   if (!r.ok) throw new Error('Upload failed.');
   return path as string;
 }
-type Session = { ready: boolean; signedIn: boolean; verified: boolean; user: User | null; refresh: () => Promise<void> };
-const Ctx = createContext<Session>({ ready: false, signedIn: false, verified: false, user: null, refresh: async () => {} });
+type Session = { ready: boolean; signedIn: boolean; verified: boolean; codeRequired: boolean; mail: boolean; user: User | null; refresh: () => Promise<void> };
+const Ctx = createContext<Session>({ ready: false, signedIn: false, verified: false, codeRequired: false, mail: false, user: null, refresh: async () => {} });
 export const useSession = () => useContext(Ctx);
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const [s, set] = useState({ ready: false, signedIn: false, verified: false, user: null as User | null });
+  const [s, set] = useState({ ready: false, signedIn: false, verified: false, codeRequired: false, mail: false, user: null as User | null });
+  const off = { ready: true, signedIn: false, verified: false, codeRequired: false, mail: false, user: null };
   const refresh = useCallback(async () => {
-    if (!configured || !fbAuth().currentUser) return set({ ready: true, signedIn: false, verified: false, user: null });
+    if (!configured || !fbAuth().currentUser) return set(off);
     try {
-      const me = await api<{ user: User | null; verified: boolean }>('me');
-      set({ ready: true, signedIn: true, verified: me.verified, user: me.user });
-    } catch { set({ ready: true, signedIn: false, verified: false, user: null }); }
+      const me = await api<{ user: User | null; verified: boolean; codeRequired: boolean; mail: boolean }>('me');
+      set({ ready: true, signedIn: true, verified: me.verified, codeRequired: me.codeRequired, mail: me.mail, user: me.user });
+    } catch { set(off); }
   }, []);
   useEffect(() => { if (!configured) { refresh(); return; } return onAuthStateChanged(fbAuth(), () => { refresh(); }); }, [refresh]);
   return <Ctx.Provider value={{ ...s, refresh }}>{children}</Ctx.Provider>;
+}
+/** Uses our own sender when email is set up, Firebase's otherwise. */
+export async function verifyEmail() {
+  const { mail } = await api<{ mail: boolean }>('me');
+  if (mail) await api('auth/verify-email', 'POST'); else await sendEmailVerification(fbAuth().currentUser!);
 }
 /** Shared form feedback. */
 export function useAction() {

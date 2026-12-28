@@ -1,10 +1,11 @@
 // All business rules and permission checks live here. Client-side checks are only for display.
 import { randomUUID, createPrivateKey, sign } from 'node:crypto';
 import type { Store, Blobs } from './store.ts';
+import { welcome, mailReply } from './comms.ts';
 import { PLATFORMS, isAdmin, type User, type Game, type Version, type News, type Ticket, type Role, type BuildFile } from '../../../../../packages/shared/src/index.ts';
 
 export class ApiError extends Error { status: number; constructor(status: number, msg: string) { super(msg); this.status = status; } }
-export type Identity = { uid: string; email: string; verified: boolean };
+export type Identity = { uid: string; email: string; verified: boolean; authTime: number; codeRequired: boolean };
 export type Ctx = { store: Store; blobs: Blobs; me: User | null; identity: Identity | null };
 
 const fail = (s: number, m: string): never => { throw new ApiError(s, m); };
@@ -20,6 +21,7 @@ const oneOf = <T extends string>(v: unknown, list: readonly T[], name: string): 
 
 export function requireUser(c: Ctx): User {
   if (!c.me) fail(401, 'Please sign in.');
+  if (c.identity?.codeRequired) fail(403, 'Enter the login code we emailed you.');
   if (c.me!.suspended) fail(403, 'Your account is suspended.');
   return c.me!;
 }
@@ -30,7 +32,7 @@ const slugify = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, ''
 const audit = (c: Ctx, action: string, target: string) => c.store.set('audit', randomUUID(), { at: Date.now(), actor: c.me?.username ?? '', actorId: c.me?.id ?? '', action, target });
 
 /* ---------- account ---------- */
-export async function register(c: Ctx, username: unknown) {
+export async function register(c: Ctx, username: unknown, newsletter: unknown = false) {
   if (!c.identity) fail(401, 'Please sign in.');
   const { uid, email } = c.identity!;
   const existing = await c.store.get<User>('users', uid);
@@ -38,8 +40,11 @@ export async function register(c: Ctx, username: unknown) {
   const name = str(username, 'username', 20, 3);
   if (!/^[A-Za-z0-9_]+$/.test(name)) fail(400, 'Username may contain only letters, numbers and _.');
   await c.store.create('usernames', name.toLowerCase(), { uid }).catch(() => fail(409, 'This username is taken.'));
-  const user: Omit<User, 'id'> = { email, username: name, role: 'user', suspended: false, createdAt: Date.now() };
+  const user: Omit<User, 'id'> = { email, username: name, role: 'user', suspended: false, createdAt: Date.now(), newsletter: newsletter === true || newsletter === 'on' };
   await c.store.set('users', uid, user);
+  // whoever just created the account does not need a login code for this same session
+  await c.store.set('sessions', `${uid}_${c.identity!.authTime}`, { userId: uid, at: Date.now() });
+  await welcome({ ...user, id: uid });
   return { ...user, id: uid };
 }
 export async function updateProfile(c: Ctx, b: any) {
@@ -51,6 +56,7 @@ export async function updateProfile(c: Ctx, b: any) {
     if (a && !a.startsWith(`media/avatars/${u.id}/`)) fail(400, 'Invalid profile picture.');
     patch.avatar = a;
   }
+  if (b.newsletter !== undefined) patch.newsletter = !!b.newsletter;
   await c.store.update('users', u.id, patch);
 }
 export const publicUser = (u: User) => ({ id: u.id, username: u.username, displayName: u.displayName ?? '', avatar: u.avatar ?? '', role: u.role, position: u.position ?? '', bio: u.bio ?? '', featured: !!u.featured });
@@ -76,6 +82,7 @@ export async function manageList(c: Ctx) {
   return (await c.store.list<Game>('games')).filter((g) => canManage(c.me, g)).sort((a, b) => b.createdAt - a.createdAt);
 }
 const gameMedia = (v: unknown, id: string) => { const p = str(v, 'image', 300); if (p && !p.startsWith(`media/games/${id}/`)) fail(400, 'Invalid image path.'); return p; };
+const rate = (v: unknown) => { const n = Number(v || 0); return n >= 0 && n <= 5 ? Math.round(n * 10) / 10 : fail(400, 'Studio rating: 0 to 5.'); };
 const platforms = (v: unknown) => { const p = PLATFORMS.filter((x) => Array.isArray(v) && v.includes(x)); return p.length ? p : fail(400, 'Select at least one platform.'); };
 export async function saveGame(c: Ctx, id: string | null, b: any) {
   const me = requireRole(c, 'developer', 'admin');
@@ -93,7 +100,8 @@ export async function saveGame(c: Ctx, id: string | null, b: any) {
     genre: str(b.genre, 'genre', 30, 1), status: oneOf(b.status, ['coming_soon', 'available', 'in_development'] as const, 'status'),
     platforms: platforms(b.platforms), releaseDate, developer: str(b.developer, 'developer', 80, 1), trailer,
     reqMin: str(b.reqMin, 'minimum requirements', 1500), reqRec: str(b.reqRec, 'recommended requirements', 1500),
-    cover: gameMedia(b.cover, gid), hero: gameMedia(b.hero, gid),
+    cover: gameMedia(b.cover, gid), hero: gameMedia(b.hero, gid), video: gameMedia(b.video, gid),
+    studioRating: isAdmin(c.me!.role) ? rate(b.studioRating) : old?.studioRating ?? 0,
     screenshots: (Array.isArray(b.screenshots) ? b.screenshots : []).slice(0, 12).map((s: unknown) => gameMedia(s, gid)).filter(Boolean),
     published: !!b.published,
     featured: isAdmin(c.me!.role) ? !!b.featured : old?.featured ?? false,
@@ -117,9 +125,10 @@ export async function deleteGame(c: Ctx, id: string) {
 
 /* ---------- uploads ---------- */
 const IMAGE: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
+const VIDEO: Record<string, string> = { 'video/mp4': 'mp4', 'video/webm': 'webm' };
 export async function imageUpload(c: Ctx, b: any) {
   const u = requireUser(c);
-  const ext = IMAGE[b.contentType] ?? fail(400, 'Only PNG, JPG or WEBP can be uploaded.');
+  const ext = IMAGE[b.contentType] ?? (b.scope === 'game' ? VIDEO[b.contentType] : undefined) ?? fail(400, 'Only PNG, JPG or WEBP images (and MP4 or WEBM game videos) can be uploaded.');
   let dir: string;
   if (b.scope === 'avatar') dir = `media/avatars/${u.id}`;
   else if (b.scope === 'news') { requireRole(c, 'admin'); dir = 'media/news'; }
@@ -285,6 +294,8 @@ export async function createTicket(c: Ctx, b: any) {
     subject: str(b.subject, 'subject', 120, 3), status: 'open', createdAt: now, updatedAt: now,
     messages: [{ from: 'user', body: str(b.body, 'message', 5000, 10), at: now }],
   });
+  // only to addresses that are proven: otherwise the form could be used to mail strangers
+  if (c.identity?.verified) await mailReply(email, str(b.subject, 'subject', 120), 'We received your message and will answer as soon as we can.').catch((e) => console.error(e));
 }
 export async function replyTicket(c: Ctx, id: string, b: any) {
   const u = requireUser(c);
@@ -298,7 +309,9 @@ export async function replyTicket(c: Ctx, id: string, b: any) {
   if (messages.length > 100) fail(400, 'This ticket is full, open a new one.');
   const status = staff && b.status ? oneOf(b.status, ['open', 'answered', 'closed'] as const, 'status') : staff ? 'answered' : 'open';
   await c.store.update('tickets', id, { messages, status, updatedAt: Date.now() });
-  if (staff) await audit(c, 'ticket.reply', t!.subject);
+  if (!staff) return;
+  await audit(c, 'ticket.reply', t!.subject);
+  return { emailed: await mailReply(t!.email, t!.subject, body) };
 }
 
 /* ---------- admin ---------- */

@@ -1,5 +1,5 @@
 const root = document.getElementById('app');
-let S = { settings: {}, installed: {} }, jobs = [], tab = 'library', selected = null, message = '';
+let S = { settings: {}, installed: {} }, jobs = [], tab = 'library', selected = null, message = '', needCode = false;
 // all server text is inserted as textContent (no innerHTML)
 function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
@@ -51,12 +51,20 @@ function settingsView() {
 function loginView() {
   const email = h('input', { type: 'email', autocomplete: 'username', required: true }), pass = h('input', { type: 'password', autocomplete: 'current-password', required: true });
   return h('main', { class: 'login' }, h('h1', {}, 'AXION'),
-    h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); act(() => vk.login(email.value, pass.value)); } },
+    h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); act(async () => { needCode = (await vk.login(email.value, pass.value)) === 'code'; }); } },
       h('label', {}, 'Email', email), h('label', {}, 'Password', pass), h('button', { class: 'primary' }, 'Sign in')),
     h('p', { class: 'dim' }, 'Signed up with Google? Set a password on the website under Account, Security.'),
     btn('Create an account on the website', () => act(() => vk.register(), false)), message && h('p', { role: 'status' }, message), h('details', {}, h('summary', {}, 'Server settings'), settingsView()));
 }
+function codeView() {
+  const code = h('input', { inputmode: 'numeric', maxlength: 6, autocomplete: 'one-time-code', required: true });
+  return h('main', { class: 'login' }, h('h1', {}, 'AXION'), h('p', {}, 'We emailed you a 6 digit login code.'),
+    h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); act(async () => { await vk.verifyCode(code.value); needCode = false; }); } },
+      h('label', {}, 'Code', code), h('button', { class: 'primary' }, 'Continue')),
+    btn('Sign out', () => act(async () => { await vk.logout(); needCode = false; })), message && h('p', { role: 'status' }, message));
+}
 function render() {
+  if (needCode) return root.replaceChildren(codeView());
   if (!S.signedIn) return root.replaceChildren(loginView());
   const games = S.catalog?.games ?? [];
   const sel = games.find((g) => g.id === selected);

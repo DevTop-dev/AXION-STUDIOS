@@ -1,5 +1,6 @@
 import type { Store, Blobs } from './store';
-import { firestoreStore, firebaseBlobs } from './firebase';
+import { firestoreStore } from './firebase';
+import { s3Blobs } from './s3';
 import { memoryStore, memoryBlobs } from './memory.ts';
 
 /** Memory mode can only be enabled with a "demo-" project and a running Auth emulator. */
@@ -11,6 +12,6 @@ const g = globalThis as unknown as { __vk?: { store: Store; blobs: Blobs } };
 export function backend() {
   g.__vk ??= isMemory()
     ? { store: memoryStore(), blobs: memoryBlobs(process.env.SITE_URL ?? 'http://localhost:3000') }
-    : { store: firestoreStore(), blobs: firebaseBlobs() };
+    : { store: firestoreStore(), blobs: s3Blobs() };
   return g.__vk;
 }

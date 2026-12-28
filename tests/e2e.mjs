@@ -20,10 +20,22 @@ const call = async (token, p, method = 'GET', body) => {
   return { status: r.status, body: await r.json().catch(() => ({})) };
 };
 const must = async (...a) => { const r = await call(...a); assert.equal(r.status, 200, `${a[1]} → ${r.status} ${r.body.error}`); return r.body; };
-const signIn = async (email) => (await post(`${ID}/accounts:signInWithPassword?key=demo`, { email, password: 'test-password-1', returnSecureToken: true })).idToken;
+const outbox = async () => (await fetch(`${SITE}/api/dev-outbox`)).json();
+const lastCode = async (email) => (await outbox()).filter((m) => m.to === email && /login code/.test(m.subject)).at(-1).subject.slice(-6);
+async function confirm(token, email) {
+  if (!(await must(token, 'me')).codeRequired) return;
+  assert.equal((await call(token, 'me/data')).status, 403, 'nothing works before the code');
+  await must(token, 'auth/code', 'POST');
+  await must(token, 'auth/code/verify', 'POST', { code: await lastCode(email) });
+}
+const signIn = async (email) => {
+  await new Promise((r) => setTimeout(r, 1100)); // a new sign-in second means a new session
+  const t = (await post(`${ID}/accounts:signInWithPassword?key=demo`, { email, password: 'test-password-1', returnSecureToken: true })).idToken;
+  await confirm(t, email); return t;
+};
 async function account(email, username, verify = true) {
   const s = await post(`${ID}/accounts:signUp?key=demo`, { email, password: 'test-password-1', returnSecureToken: true });
-  await must(s.idToken, 'me', 'POST', { username });
+  await must(s.idToken, 'me', 'POST', { username, newsletter: username === 'jatekos' });
   if (verify) {
     await post(`${ID}/accounts:sendOobCode?key=demo`, { requestType: 'VERIFY_EMAIL', idToken: s.idToken });
     const { oobCodes } = await (await fetch(`${EMU}/emulator/v1/projects/demo-axion/oobCodes`)).json();
@@ -85,7 +97,12 @@ ok('downloads need a verified account; tickets need an installed game');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vk-'));
 let saved = null;
 const session = createSession({ getServer: () => SITE, vault: { read: () => saved, write: (v) => { saved = v; } } });
+await new Promise((r) => setTimeout(r, 1100));
 await session.login('user@example.test', 'test-password-1');
+await assert.rejects(session.api('launcher/catalog'), /login code/);
+await session.api('auth/code', 'POST');
+await assert.rejects(session.api('auth/code/verify', 'POST', { code: 'abcdef' }), /Wrong code/);
+await session.api('auth/code/verify', 'POST', { code: await lastCode('user@example.test') });
 assert.ok(!JSON.stringify(saved).includes('test-password'));
 const engine = createEngine({ stateDir: tmp, libraryDir: path.join(tmp, 'games'), api: session.api });
 const dir = path.join(tmp, 'games', game.id);
@@ -163,4 +180,29 @@ const a = await must(admin.token, 'admin/analytics');
 assert.ok(a.downloads === 2 || a.downloads === 1);
 assert.ok(a.audit.some((x) => x.action === 'user.update'));
 ok('suspended accounts cannot download or launch; uninstall and audit log work');
+assert.ok((await outbox()).some((m) => m.to === 'user@example.test' && m.subject.startsWith('Welcome')));
+assert.ok((await outbox()).some((m) => m.to === 'user@example.test' && m.subject === 'Re: Will not start' && m.text === 'Looking into it.' && m.from === 'support'));
+ok('welcome and support replies are emailed; nothing works before the login code');
+
+await must(admin.token, `admin/users/${user.id}`, 'PATCH', { suspended: false });
+const news = (await must(admin.token, 'admin/news'))[0];
+assert.equal((await call(dev.token, `admin/news/${news.id}/send`, 'POST', {})).status, 403);
+assert.equal((await call(admin.token, `admin/news/${news.id}/send`, 'POST', { username: 'builder' })).status, 400);
+assert.deepEqual(await must(admin.token, `admin/news/${news.id}/send`, 'POST', { subject: 'Hello' }), { sent: 1, left: 0, already: 0 });
+assert.equal((await must(admin.token, `admin/news/${news.id}/send`, 'POST', {})).sent, 0);
+const letter = (await outbox()).find((m) => m.subject === 'Hello');
+assert.equal(letter.to, 'user@example.test');
+const link = new URL(letter.unsubscribe);
+assert.equal((await call(null, 'unsubscribe', 'POST', { u: user.id, t: 'forged' })).status, 400);
+await must(null, 'unsubscribe', 'POST', { u: link.searchParams.get('u'), t: link.searchParams.get('t') });
+assert.equal((await must(admin.token, 'admin/users?q=jatekos'))[0].newsletter, false);
+ok('news goes only to people who opted in, once, and they can unsubscribe');
+
+assert.equal((await call(dev.token, 'admin/content', 'PUT', { 'home.about': 'hack' })).status, 403);
+await must(admin.token, 'admin/content', 'PUT', { 'home.about': 'Edited about text', 'support.faq': 'Question one\nAnswer one' });
+assert.ok((await (await fetch(`${SITE}/`)).text()).includes('Edited about text'));
+assert.ok((await (await fetch(`${SITE}/support`)).text()).includes('Question one'));
+assert.equal((await must(dev.token, `manage/games/${game.id}`, 'PUT', { ...input, studioRating: 5 })).studioRating, 0);
+assert.equal((await must(admin.token, `manage/games/${game.id}`, 'PUT', { ...input, studioRating: 4.5 })).studioRating, 4.5);
+ok('admin edits site text and the studio rating; a Game Builder cannot');
 console.log(`\n${passed} test groups passed.`);

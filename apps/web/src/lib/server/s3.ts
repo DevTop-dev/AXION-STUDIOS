@@ -1,0 +1,44 @@
+// File storage on any S3-compatible bucket (Backblaze B2 free tier). The bucket stays private.
+import { AwsClient } from 'aws4fetch';
+import type { Blobs } from './store.ts';
+
+export const storageReady = () => !!(process.env.S3_ENDPOINT && process.env.S3_BUCKET && process.env.S3_KEY_ID && process.env.S3_SECRET);
+function s3() {
+  if (!storageReady()) throw new Error('File storage is not configured.');
+  const endpoint = process.env.S3_ENDPOINT!.replace(/\/$/, '').replace(/^(?!https?:)/, 'https://');
+  const region = process.env.S3_REGION ?? endpoint.match(/s3\.([a-z0-9-]+)\./)?.[1] ?? 'us-east-1';
+  const client = new AwsClient({ accessKeyId: process.env.S3_KEY_ID!, secretAccessKey: process.env.S3_SECRET!, service: 's3', region });
+  const bucket = `${endpoint}/${process.env.S3_BUCKET}`;
+  const object = (p: string) => `${bucket}/${p.split('/').map(encodeURIComponent).join('/')}`;
+  return { client, bucket, object };
+}
+const signed = async (method: string, path: string) => {
+  const { client, object } = s3();
+  const url = new URL(object(path)); url.searchParams.set('X-Amz-Expires', '3600');
+  return (await client.sign(url.toString(), { method, aws: { signQuery: true } })).url;
+};
+const must = async (r: Response) => { if (!r.ok) throw new Error(`Storage error ${r.status}: ${await r.text()}`); return r; };
+const unxml = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+
+export const s3Blobs = (): Blobs => ({
+  uploadUrl: (p) => signed('PUT', p),
+  downloadUrl: (p) => signed('GET', p),
+  async size(p) { const { client, object } = s3(); const r = await client.fetch(object(p), { method: 'HEAD' }); return r.ok ? Number(r.headers.get('content-length')) : null; },
+  async removePrefix(prefix) {
+    const { client, bucket, object } = s3();
+    let token = '';
+    do {
+      const q = new URLSearchParams({ 'list-type': '2', prefix, ...(token ? { 'continuation-token': token } : {}) });
+      const xml = await (await must(await client.fetch(`${bucket}?${q}`))).text();
+      for (const m of xml.matchAll(/<Key>([^<]*)<\/Key>/g)) await must(await client.fetch(object(unxml(m[1]!)), { method: 'DELETE' }));
+      token = unxml(xml.match(/<NextContinuationToken>([^<]*)</)?.[1] ?? '');
+    } while (token);
+  },
+});
+/** Lets browsers on the site upload straight to the bucket. */
+export async function setCors(origin: string) {
+  const { client, bucket } = s3();
+  const body = `<CORSConfiguration><CORSRule><AllowedOrigin>${origin}</AllowedOrigin><AllowedMethod>GET</AllowedMethod><AllowedMethod>PUT</AllowedMethod><AllowedMethod>HEAD</AllowedMethod><AllowedHeader>*</AllowedHeader><MaxAgeSeconds>3600</MaxAgeSeconds></CORSRule></CORSConfiguration>`;
+  const { createHash } = await import('node:crypto');
+  await must(await client.fetch(`${bucket}?cors`, { method: 'PUT', body, headers: { 'Content-MD5': createHash('md5').update(body).digest('base64'), 'Content-Type': 'application/xml' } }));
+}

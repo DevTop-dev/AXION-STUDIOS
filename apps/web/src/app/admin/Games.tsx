@@ -18,12 +18,13 @@ function Editor({ game, admin, onSaved, onClose }: { game: Game | null; admin: b
   const { run, note, busy } = useAction();
   const [cover, setCover] = useState(game?.cover ?? '');
   const [hero, setHero] = useState(game?.hero ?? '');
+  const [video, setVideo] = useState(game?.video ?? '');
   const [shots, setShots] = useState(game?.screenshots ?? []);
   const pick = (files: FileList | null, done: (paths: string[]) => void) => files?.length && run(async () => { const paths = []; for (const f of files) paths.push(await uploadImage(f, 'game', game!.id)); done(paths); return 'Uploaded. Save the game to keep it.'; });
   return <>
     <button className="link" onClick={onClose}>Back to list</button>
     <h1>{game?.title ?? 'New game'}</h1>
-    <form className="stack" onSubmit={(e) => { const f = form(e); run(async () => { const g = await api<Game>(game ? `manage/games/${game.id}` : 'manage/games', game ? 'PUT' : 'POST', { ...f, platforms: PLATFORMS.filter((p) => f[`platform_${p}`] === 'on'), cover, hero, screenshots: shots, published: f.published === 'on', featured: f.featured === 'on' }); onSaved(g); return 'Game saved.'; }); }}>
+    <form className="stack" onSubmit={(e) => { const f = form(e); run(async () => { const g = await api<Game>(game ? `manage/games/${game.id}` : 'manage/games', game ? 'PUT' : 'POST', { ...f, platforms: PLATFORMS.filter((p) => f[`platform_${p}`] === 'on'), cover, hero, video, screenshots: shots, published: f.published === 'on', featured: f.featured === 'on' }); onSaved(g); return 'Game saved.'; }); }}>
       <label>Name<input name="title" defaultValue={game?.title} required minLength={2} /></label>
       <label>Short tagline<input name="tagline" defaultValue={game?.tagline} /></label>
       <label>Genre<select name="genre" defaultValue={game?.genre ?? GENRES[0]}>{GENRES.map((g) => <option key={g}>{g}</option>)}</select></label>
@@ -36,10 +37,12 @@ function Editor({ game, admin, onSaved, onClose }: { game: Game | null; admin: b
       {game ? <>
         <label>Cover (portrait, 3:4)<input type="file" accept="image/*" onChange={(e) => pick(e.target.files, (p) => setCover(p[0]!))} /></label>{cover && <img className="preview" src={mediaUrl(cover)} alt="" />}
         <label>Background (landscape)<input type="file" accept="image/*" onChange={(e) => pick(e.target.files, (p) => setHero(p[0]!))} /></label>{hero && <img className="preview" src={mediaUrl(hero)} alt="" />}
+        <label>Video (MP4 or WEBM, up to 200 MB)<input type="file" accept="video/mp4,video/webm" onChange={(e) => pick(e.target.files, (p) => setVideo(p[0]!))} /></label>{video && <><video className="preview" src={mediaUrl(video)} controls /><button type="button" className="link" onClick={() => setVideo('')}>Remove video</button></>}
         <label>Screenshots<input type="file" accept="image/*" multiple onChange={(e) => pick(e.target.files, (p) => setShots((s) => [...s, ...p].slice(0, 12)))} /></label>
         <div className="shots">{shots.map((s) => <button type="button" key={s} title="Remove" onClick={() => setShots(shots.filter((x) => x !== s))}><img src={mediaUrl(s)} alt="Remove" /></button>)}</div>
       </> : <p>You can upload images and builds after the first save.</p>}
       <label className="check"><input type="checkbox" name="published" defaultChecked={game?.published} />Visible on the website</label>
+      {admin && <label>AXION rating, 0 to 5 (your studio&apos;s own score, 0 hides it)<input type="number" name="studioRating" min="0" max="5" step="0.1" defaultValue={game?.studioRating ?? 0} /></label>}
       {admin && <label className="check"><input type="checkbox" name="featured" defaultChecked={game?.featured} />Featured game</label>}
       <button className="btn" disabled={busy}>Save game</button>{note}
     </form>

@@ -24,6 +24,7 @@ export default async function GamePage({ params }: { params: Promise<{ slug: str
       <div className="wrap detail">
         <article>
           {yt && <iframe className="trailer" src={`https://www.youtube-nocookie.com/embed/${yt}`} title={`${g.title} trailer`} allowFullScreen />}
+          {g.video && <video className="trailer" src={mediaUrl(g.video)} controls preload="metadata" />}
           <h2>About the game</h2><p className="prose">{g.description || 'Description coming soon.'}</p>
           {g.screenshots.length > 0 && <><h2>Screenshots</h2><div className="shots">{g.screenshots.map((s) => <a key={s} href={mediaUrl(s)} target="_blank"><img src={mediaUrl(s)} alt={`${g.title} gameplay`} loading="lazy" /></a>)}</div></>}
           <h2>System requirements</h2>
@@ -38,7 +39,7 @@ export default async function GamePage({ params }: { params: Promise<{ slug: str
           <dl>
             <dt>Status</dt><dd>{STATUS_LABEL[g.status]}</dd><dt>Release date</dt><dd>{date(g.releaseDate)}</dd><dt>Developer</dt><dd>{g.developer}</dd>
             <dt>Genre</dt><dd>{g.genre}</dd><dt>Platform</dt><dd>{platformText(g) || 'Not specified'}</dd><dt>Version</dt><dd>{g.currentVersion || 'No release'}</dd>
-            <dt>Rating</dt><dd>{rating(g) ? `${rating(g)} (${g.ratingCount})` : 'None yet'}</dd><dt>Downloaders</dt><dd>{g.downloads}</dd>
+            {!!g.studioRating && <><dt>AXION rating</dt><dd>{g.studioRating.toFixed(1)} / 5</dd></>}<dt>Player rating</dt><dd>{rating(g) ? `${rating(g)} (${g.ratingCount})` : 'None yet'}</dd><dt>Downloaders</dt><dd>{g.downloads}</dd>
           </dl>
         </aside>
       </div>

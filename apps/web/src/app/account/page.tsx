@@ -2,8 +2,8 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
-import { EmailAuthProvider, reauthenticateWithCredential, sendEmailVerification, sendPasswordResetEmail, signOut, updatePassword, verifyBeforeUpdateEmail } from 'firebase/auth';
-import { api, fbAuth, form, uploadImage, useAction, useSession } from '@/lib/client';
+import { EmailAuthProvider, reauthenticateWithCredential, sendPasswordResetEmail, signOut, updatePassword, verifyBeforeUpdateEmail } from 'firebase/auth';
+import { api, verifyEmail, fbAuth, form, uploadImage, useAction, useSession } from '@/lib/client';
 import { Avatar, Empty, date } from '@/components/Shared';
 import { ROLE_LABEL } from '@/lib/types';
 
@@ -19,21 +19,22 @@ export default function Account() {
   if (!ready || !signedIn) return <div className="wrap section"><p>Loading…</p></div>;
   const out = async () => { await signOut(fbAuth()); router.push('/'); };
   if (!user) return (
-    <div className="wrap auth"><h1>Choose a username</h1><form className="stack" onSubmit={(e) => { const f = form(e); run(async () => { await api('me', 'POST', f); await refresh(); }); }}>
-      <label>Username<input name="username" required /></label><button className="btn">Save</button>{note}</form></div>
+    <div className="wrap auth"><h1>Choose a username</h1><form className="stack" onSubmit={(e) => { const f = form(e); run(async () => { await api('me', 'POST', { username: f.username, newsletter: f.newsletter === 'on' }); await refresh(); }); }}>
+      <label>Username<input name="username" required /></label><label className="check"><input type="checkbox" name="newsletter" />Email me news and updates from AXION STUDIOS</label><button className="btn">Save</button>{note}</form></div>
   );
   return (
     <div className="wrap section">
       <div className="feature"><Avatar src={user.avatar ?? ''} name={user.username} /><div><h1>{user.username}</h1><p className="meta">{user.email}, {ROLE_LABEL[user.role]}</p></div><button className="btn ghost" onClick={out}>Sign out</button></div>
       {user.suspended && <p className="note err">Your account is suspended. You can write to us on the Support page.</p>}
-      {!verified && <p className="note err">Your email is not verified yet. <button className="link" onClick={() => run(async () => { await sendEmailVerification(fbAuth().currentUser!); return 'Email sent.'; })}>Resend email</button> <button className="link" onClick={() => run(async () => { await fbAuth().currentUser!.reload(); await fbAuth().currentUser!.getIdToken(true); await refresh(); })}>I have verified</button></p>}
+      {!verified && <p className="note err">Your email is not verified yet. <button className="link" onClick={() => run(async () => { await verifyEmail(); return 'Email sent.'; })}>Resend email</button> <button className="link" onClick={() => run(async () => { await fbAuth().currentUser!.reload(); await fbAuth().currentUser!.getIdToken(true); await refresh(); })}>I have verified</button></p>}
       {data?.notifications.length > 0 && <ul className="notices">{data.notifications.slice(0, 5).map((n: any) => <li key={n.id}><Link href={`/games/${n.slug}`}>{n.title}</Link> <small>{date(n.at)}</small></li>)}</ul>}
       <div className="tabs" role="tablist">{Object.entries(TABS).map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k as keyof typeof TABS)}>{l}</button>)}</div>
       {note}
-      {tab === 'profile' && <form className="stack" onSubmit={(e) => { const f = form(e); run(async () => { await api('me', 'PATCH', { displayName: f.displayName, bio: f.bio }); await refresh(); return 'Profile saved.'; }); }}>
+      {tab === 'profile' && <form className="stack" onSubmit={(e) => { const f = form(e); run(async () => { await api('me', 'PATCH', { displayName: f.displayName, bio: f.bio, newsletter: f.newsletter === 'on' }); await refresh(); return 'Profile saved.'; }); }}>
         <label>Profile picture<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => { const file = e.target.files?.[0]; if (file) run(async () => { const avatar = await uploadImage(file, 'avatar'); await api('me', 'PATCH', { avatar, displayName: user.displayName ?? '', bio: user.bio ?? '' }); await refresh(); return 'Profile picture saved.'; }); }} /></label>
         <label>Display name<input name="displayName" defaultValue={user.displayName} maxLength={40} /></label>
         <label>Bio<textarea name="bio" rows={5} defaultValue={user.bio} maxLength={1000} /></label>
+        <label className="check"><input type="checkbox" name="newsletter" defaultChecked={user.newsletter} />Email me news and updates</label>
         <button className="btn" disabled={busy}>Save profile</button></form>}
       {tab === 'games' && data && <>
         <h2>Library, recently played first</h2>
