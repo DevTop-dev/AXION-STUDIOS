@@ -1,0 +1,117 @@
+import { NextResponse, type NextRequest } from 'next/server';
+import { backend, isConfigured, isMemory } from '@/lib/server/context';
+import { adminAuth } from '@/lib/server/firebase';
+import { memoryFiles } from '@/lib/server/memory';
+import * as S from '@/lib/server/services';
+import { mediaUrl, type User } from '@/lib/types';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+async function context(req: NextRequest): Promise<S.Ctx> {
+  const { store, blobs } = backend();
+  const token = req.headers.get('authorization')?.match(/^Bearer (.+)$/)?.[1];
+  if (!token) return { store, blobs, me: null, identity: null };
+  const t = await adminAuth().verifyIdToken(token, true).catch(() => { throw new S.ApiError(401, 'Session expired, please sign in again.'); });
+  return { store, blobs, identity: { uid: t.uid, email: t.email ?? '', verified: !!t.email_verified }, me: await store.get<User>('users', t.uid) };
+}
+
+type H = (c: S.Ctx, p: string[], body: any, q: URLSearchParams) => Promise<unknown>;
+const routes: [string, RegExp, H][] = [
+  ['GET', /^me$/, async (c) => ({ user: c.me, verified: !!c.identity?.verified })],
+  ['POST', /^me$/, async (c, _, b) => {
+    const u = await S.register(c, b.username);
+    // local test mode only: appoints the first admin (in production use scripts/make-admin.mjs)
+    if (isMemory() && u.email === process.env.DEV_ADMIN_EMAIL) { await c.store.update('users', u.id, { role: 'owner' }); return { ...u, role: 'owner' }; }
+    return u;
+  }],
+  ['PATCH', /^me$/, (c, _, b) => S.updateProfile(c, b)],
+  ['GET', /^me\/data$/, (c) => S.myData(c)],
+  ['POST', /^uploads$/, (c, _, b) => S.imageUpload(c, b)],
+  ['POST', /^wishlist\/([\w-]+)$/, async (c, [id]) => ({ added: await S.toggleWishlist(c, id!) })],
+  ['POST', /^reviews\/([\w-]+)$/, (c, [id], b) => S.review(c, id!, b)],
+  ['DELETE', /^reviews\/([\w-]+)$/, (c, [id]) => S.removeReview(c, id!)],
+  ['POST', /^tickets$/, (c, _, b) => S.createTicket(c, b)],
+  ['POST', /^tickets\/([\w-]+)$/, (c, [id], b) => S.replyTicket(c, id!, b)],
+
+  ['GET', /^manage\/games$/, (c) => S.manageList(c)],
+  ['POST', /^manage\/games$/, (c, _, b) => S.saveGame(c, null, b)],
+  ['PUT', /^manage\/games\/([\w-]+)$/, (c, [id], b) => S.saveGame(c, id!, b)],
+  ['DELETE', /^manage\/games\/([\w-]+)$/, (c, [id]) => S.deleteGame(c, id!)],
+  ['POST', /^manage\/games\/([\w-]+)\/members$/, (c, [id], b) => S.assignMember(c, id!, b.username, !!b.remove)],
+  ['GET', /^manage\/games\/([\w-]+)\/versions$/, async (c, [id]) => { await S.manageable(c, id!); return S.versions(c.store, id!, true); }],
+  ['POST', /^manage\/games\/([\w-]+)\/versions$/, (c, [id], b) => S.createVersion(c, id!, b)],
+  ['POST', /^manage\/versions\/([\w-]+)\/publish$/, (c, [id]) => S.publishVersion(c, id!)],
+
+  ['GET', /^admin\/users$/, (c, _, __, q) => S.adminUsers(c, q.get('q') ?? '')],
+  ['PATCH', /^admin\/users\/([\w-]+)$/, (c, [id], b) => S.adminUpdateUser(c, id!, b)],
+  ['GET', /^admin\/analytics$/, (c) => S.analytics(c)],
+  ['GET', /^admin\/news$/, async (c) => { S.requireRole(c, 'admin'); return (await c.store.list<any>('news')).sort((a, b) => b.publishedAt - a.publishedAt); }],
+  ['POST', /^admin\/news$/, (c, _, b) => S.saveNews(c, null, b)],
+  ['PUT', /^admin\/news\/([\w-]+)$/, (c, [id], b) => S.saveNews(c, id!, b)],
+  ['DELETE', /^admin\/news\/([\w-]+)$/, (c, [id]) => S.deleteNews(c, id!)],
+  ['GET', /^admin\/tickets$/, async (c) => { S.requireRole(c, 'admin'); return (await c.store.list<any>('tickets')).sort((a, b) => b.updatedAt - a.updatedAt); }],
+
+  ['GET', /^launcher\/config$/, async () => ({
+    apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+    authBase: isMemory() ? `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com` : 'https://identitytoolkit.googleapis.com',
+    tokenBase: isMemory() ? `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/securetoken.googleapis.com` : 'https://securetoken.googleapis.com',
+  })],
+  ['GET', /^launcher\/catalog$/, async (c) => {
+    const me = S.requireUser(c);
+    const lib = await c.store.list<any>('library', { userId: me.id });
+    const games = await S.listGames(c);
+    return {
+      user: { username: me.username, email: me.email, avatar: mediaUrl(me.avatar) },
+      games: await Promise.all(games.map(async (g) => {
+        const vs = await S.versions(c.store, g.id);
+        return { id: g.id, slug: g.slug, title: g.title, tagline: g.tagline, status: g.status, featured: g.featured, version: g.currentVersion, platforms: g.platforms, cover: mediaUrl(g.cover),
+          lastPlayedAt: lib.find((l) => l.gameId === g.id)?.lastPlayedAt ?? 0, patchNotes: vs.map((v) => ({ version: v.version, changelog: v.changelog })),
+          size: vs.find((v) => v.version === g.currentVersion)?.files.reduce((n, f) => n + f.size, 0) ?? 0 };
+      })),
+    };
+  }],
+  ['GET', /^launcher\/manifest\/([\w-]+)$/, (c, [id]) => S.manifest(c, id!)],
+  ['POST', /^launcher\/ticket\/([\w-]+)$/, async (c, [id]) => {
+    const key = process.env.LAUNCH_PRIVATE_KEY?.replace(/\\n/g, '\n');
+    if (!key) throw new S.ApiError(503, 'The launch key is not configured on the server.');
+    return { ticket: await S.launchTicket(c, id!, key) };
+  }],
+];
+
+async function handle(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
+  const { path } = await params;
+  const joined = path.join('/');
+  if (!isConfigured()) return NextResponse.json({ error: 'The backend is not connected yet (Firebase settings are missing).' }, { status: 503 });
+
+  if (joined === 'dev-blob' && isMemory()) {
+    const p = req.nextUrl.searchParams.get('p') ?? '';
+    const headers = { 'Access-Control-Allow-Origin': '*' };
+    if (req.method === 'PUT') { memoryFiles.set(p, new Uint8Array(await req.arrayBuffer())); return new NextResponse(null, { headers }); }
+    const data = memoryFiles.get(p);
+    if (!data) return new NextResponse(null, { status: 404 });
+    const from = Number(req.headers.get('range')?.match(/bytes=(\d+)-/)?.[1] ?? 0);
+    return new NextResponse(Buffer.from(data.subarray(from)), { status: from ? 206 : 200, headers });
+  }
+  // public images: the bucket is private, the server hands out short-lived links (builds/ is never reachable here)
+  if (path[0] === 'media' && req.method === 'GET') {
+    const p = joined.slice('media/'.length);
+    if (!p.startsWith('media/') || p.includes('..')) return new NextResponse(null, { status: 404 });
+    return NextResponse.redirect(await backend().blobs.downloadUrl(p), { status: 302, headers: { 'Cache-Control': 'public, max-age=1800' } });
+  }
+  try {
+    for (const [method, re, fn] of routes) {
+      const m = method === req.method && joined.match(re);
+      if (!m) continue;
+      let body: any = {};
+      if (method !== 'GET' && method !== 'DELETE') body = (await req.json().catch(() => ({}))) ?? {};
+      return NextResponse.json((await fn(await context(req), m.slice(1), body, req.nextUrl.searchParams)) ?? { ok: true });
+    }
+    return NextResponse.json({ error: 'Unknown endpoint.' }, { status: 404 });
+  } catch (e) {
+    if (e instanceof S.ApiError) return NextResponse.json({ error: e.message }, { status: e.status });
+    console.error(e);
+    return NextResponse.json({ error: 'Server error.' }, { status: 500 });
+  }
+}
+export { handle as GET, handle as POST, handle as PUT, handle as PATCH, handle as DELETE };
