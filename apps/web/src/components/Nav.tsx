@@ -13,7 +13,7 @@ export default function Nav({ text }: { text: Content }) {
   useEffect(() => setOpen(false), [path]);
   return (
     <header className="nav">
-      <Link href="/" className="logo">AXION<span>STUDIOS</span></Link>
+      <Link href="/" className="logo"><img src="/logo.svg" alt="" width={32} height={32} />AXION<span>STUDIOS</span></Link>
       <button className="burger" aria-expanded={open} onClick={() => setOpen(!open)}>Menu</button>
       <nav className={open ? 'open' : ''}>
         {LINKS.map(([h, l]) => <Link key={h} href={h} aria-current={(h === '/' ? path === '/' : path.startsWith(h)) ? 'page' : undefined}>{text[l]}</Link>)}

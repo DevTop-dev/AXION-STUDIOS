@@ -15,7 +15,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 function payload(m: Mail) {
   const p = (t: string) => `<p style="margin:0 0 16px;white-space:pre-wrap">${esc(t)}</p>`;
   const html = `<div style="background:#0b0c0e;padding:32px 16px"><div style="max-width:560px;margin:auto;background:#15171a;color:#e8e9eb;padding:32px;font:16px/1.6 Arial,sans-serif;border:1px solid #2a2d31">
-<p style="margin:0 0 24px;font-size:20px;font-weight:bold;letter-spacing:2px">AXION STUDIOS</p>${m.image ? `<img src="${esc(m.image)}" alt="" style="width:100%;margin:0 0 16px">` : ''}
+<p style="margin:0 0 24px;font-size:20px;font-weight:bold;letter-spacing:2px"><img src="${siteUrl()}/logo.png" alt="" width="40" height="40" style="vertical-align:middle;margin-right:12px">AXION STUDIOS</p>${m.image ? `<img src="${esc(m.image)}" alt="" style="width:100%;margin:0 0 16px">` : ''}
 ${m.text.split(/\n{2,}/).map(p).join('')}${m.link ? `<p><a href="${esc(m.link.url)}" style="background:#e8e9eb;color:#0b0c0e;padding:12px 20px;text-decoration:none;font-weight:bold">${esc(m.link.label)}</a></p>` : ''}
 ${m.unsubscribe ? `<p style="margin-top:32px;font-size:13px"><a href="${esc(m.unsubscribe)}" style="color:#9aa0a6">Unsubscribe from these emails</a></p>` : ''}</div></div>`;
   const address = m.from === 'support' ? supportAddress() : newsAddress();
