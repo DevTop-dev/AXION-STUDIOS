@@ -3,8 +3,8 @@ import { Head } from '@/components/Shared';
 export const metadata = { title: 'Download Launcher' };
 // Installers appear here only once their URL is configured; nothing is faked.
 const BUILDS = [
-  { os: 'Windows', note: 'Windows PC', url: process.env.NEXT_PUBLIC_LAUNCHER_WINDOWS_URL },
-  { os: 'macOS', note: 'Mac', url: process.env.NEXT_PUBLIC_LAUNCHER_MAC_URL },
+  { os: 'Windows', note: 'Windows 10 or 11, 64-bit. If Windows SmartScreen appears, choose More info, then Run anyway.', url: process.env.NEXT_PUBLIC_LAUNCHER_WINDOWS_URL },
+  { os: 'macOS', note: 'Intel and Apple silicon. On first launch, right-click the app and choose Open.', url: process.env.NEXT_PUBLIC_LAUNCHER_MAC_URL },
 ];
 export default async function Download() {
   const t = await data.content();
