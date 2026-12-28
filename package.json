@@ -1,2 +1,19 @@
-{"name":"axion","private":true,"workspaces":["apps/web","packages/*"],
-"scripts":{"dev":"npm run dev -w @axion/web","build":"npm run build -w @axion/web","typecheck":"npm run typecheck -w @axion/web","test":"sh tests/run.sh"}}
+{
+  "name": "axion",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @axion/web",
+    "build": "npm run build -w @axion/web",
+    "typecheck": "npm run typecheck -w @axion/web",
+    "test": "sh tests/run.sh"
+  },
+  "overrides": {
+    "jwks-rsa": {
+      "jose": "^5.10.0"
+    }
+  }
+}
