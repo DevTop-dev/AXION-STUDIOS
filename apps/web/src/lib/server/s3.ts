@@ -1,4 +1,4 @@
-// File storage on any S3-compatible bucket (Backblaze B2 free tier). The bucket stays private.
+// File storage on any S3-compatible bucket (Cloudflare R2 or Backblaze B2). The bucket stays private.
 import { AwsClient } from 'aws4fetch';
 import type { Blobs } from './store.ts';
 
@@ -36,6 +36,17 @@ export const s3Blobs = (): Blobs => ({
   // Backblaze only hides a file on a plain DELETE and it keeps taking up space, so every stored version is deleted.
   async removePrefix(prefix) {
     const { client, bucket, object } = s3();
+    // Cloudflare R2 keeps no old versions and cannot list them: list the objects and delete those.
+    if (bucket.includes('.r2.cloudflarestorage.com')) {
+      let token = '';
+      do {
+        const q = new URLSearchParams({ 'list-type': '2', prefix, ...(token ? { 'continuation-token': token } : {}) });
+        const xml = await (await must(await client.fetch(`${bucket}?${q}`))).text();
+        for (const [, k] of xml.matchAll(/<Key>([^<]*)<\/Key>/g)) await must(await client.fetch(object(unxml(k!)), { method: 'DELETE' }));
+        token = /<IsTruncated>true</.test(xml) ? unxml(xml.match(/<NextContinuationToken>([^<]*)</)?.[1] ?? '') : '';
+      } while (token);
+      return;
+    }
     let key = '', version = '';
     do {
       const q = new URLSearchParams({ versions: '', prefix, ...(key ? { 'key-marker': key, 'version-id-marker': version } : {}) });
