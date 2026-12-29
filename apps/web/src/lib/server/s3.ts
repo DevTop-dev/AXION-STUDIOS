@@ -33,15 +33,22 @@ export const s3Blobs = (): Blobs => ({
     }
     return null;
   },
+  // Backblaze only hides a file on a plain DELETE and it keeps taking up space, so every stored version is deleted.
   async removePrefix(prefix) {
     const { client, bucket, object } = s3();
-    let token = '';
+    let key = '', version = '';
     do {
-      const q = new URLSearchParams({ 'list-type': '2', prefix, ...(token ? { 'continuation-token': token } : {}) });
+      const q = new URLSearchParams({ versions: '', prefix, ...(key ? { 'key-marker': key, 'version-id-marker': version } : {}) });
       const xml = await (await must(await client.fetch(`${bucket}?${q}`))).text();
-      for (const m of xml.matchAll(/<Key>([^<]*)<\/Key>/g)) await must(await client.fetch(object(unxml(m[1]!)), { method: 'DELETE' }));
-      token = unxml(xml.match(/<NextContinuationToken>([^<]*)</)?.[1] ?? '');
-    } while (token);
+      for (const [, , item] of xml.matchAll(/<(Version|DeleteMarker)>([\s\S]*?)<\/\1>/g)) {
+        const k = unxml(item!.match(/<Key>([^<]*)<\/Key>/)![1]!);
+        const id = unxml(item!.match(/<VersionId>([^<]*)<\/VersionId>/)![1]!);
+        await must(await client.fetch(`${object(k)}?${new URLSearchParams({ versionId: id })}`, { method: 'DELETE' }));
+      }
+      const more = /<IsTruncated>true</.test(xml);
+      key = more ? unxml(xml.match(/<NextKeyMarker>([^<]*)</)?.[1] ?? '') : '';
+      version = more ? unxml(xml.match(/<NextVersionIdMarker>([^<]*)</)?.[1] ?? '') : '';
+    } while (key);
   },
 });
 /** Lets browsers on the site upload straight to the bucket. */

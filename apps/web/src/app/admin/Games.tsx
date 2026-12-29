@@ -64,7 +64,7 @@ function Builds({ game }: { game: Game }) {
   const runnable = (p: string) => platform === 'mac' ? /\.app\/Contents\/MacOS\/[^/]+$/.test(p) : p.toLowerCase().endsWith('.exe');
   return <>
     <h2>Versions and game files</h2>
-    <ul className="rows">{data?.map((v) => <li key={v.id}><span>{v.version} <small>{PLATFORM_LABEL[v.platform ?? 'windows']}, {v.files.length} files, {v.published ? 'published' : 'draft'}</small></span>{!v.published && <button className="link" onClick={() => run(async () => { await api(`manage/versions/${v.id}/publish`, 'POST'); await reload(); return 'Version published.'; })}>Publish</button>}</li>)}</ul>
+    <ul className="rows">{data?.map((v) => <li key={v.id}><span>{v.version} <small>{PLATFORM_LABEL[v.platform ?? 'windows']}, {v.files.length} files, {v.published ? 'published' : 'draft'}</small></span>{!v.published && <button className="link" onClick={() => run(async () => { await api(`manage/versions/${v.id}/publish`, 'POST'); await reload(); return 'Version published.'; })}>Publish</button>}<button className="link" disabled={busy} onClick={() => confirm(`Permanently delete version ${v.version} (${PLATFORM_LABEL[v.platform ?? 'windows']}) and its files?`) && run(async () => { await api(`manage/versions/${v.id}`, 'DELETE'); await reload(); return 'Version deleted.'; })}>Delete</button></li>)}</ul>
     <form className="stack" onSubmit={(e) => { const f = form(e); run(async () => {
       const list = [];
       for (const [i, x] of files.entries()) { setProgress(`Checksum ${i + 1}/${files.length}`); list.push({ path: x.path, size: x.file.size, sha256: hex(await crypto.subtle.digest('SHA-256', await x.file.arrayBuffer())) }); }

@@ -73,6 +73,7 @@ const routes: [string, RegExp, H][] = [
   ['GET', /^manage\/games\/([\w-]+)\/versions$/, async (c, [id]) => { await S.manageable(c, id!); return S.versions(c.store, id!, true); }],
   ['POST', /^manage\/games\/([\w-]+)\/versions$/, (c, [id], b) => S.createVersion(c, id!, b)],
   ['POST', /^manage\/versions\/([\w-]+)\/publish$/, (c, [id]) => S.publishVersion(c, id!)],
+  ['DELETE', /^manage\/versions\/([\w-]+)$/, (c, [id]) => S.deleteVersion(c, id!)],
 
   ['GET', /^admin\/users$/, (c, _, __, q) => S.adminUsers(c, q.get('q') ?? '', accounts)],
   ['POST', /^admin\/users$/, (c, _, b) => S.adminCreateUser(c, b, accounts)],

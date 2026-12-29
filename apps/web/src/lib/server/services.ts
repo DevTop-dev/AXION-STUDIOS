@@ -184,6 +184,16 @@ export async function publishVersion(c: Ctx, versionId: string) {
   for (const userId of followers) await c.store.set('notifications', `${userId}_${v!.id}`, { userId, gameId: g.id, title: `${g.title}: version ${v!.version} is out`, slug: g.slug, at: Date.now() });
   await audit(c, 'version.publish', `${g.title} ${v!.version}`);
 }
+export async function deleteVersion(c: Ctx, versionId: string) {
+  const v = await c.store.get<Version>('versions', versionId);
+  if (!v) fail(404, 'Version not found.');
+  const g = await manageable(c, v!.gameId);
+  const live = (await versions(c.store, g.id)).find((x) => buildPlatform(x) === buildPlatform(v!));
+  if (live?.id === v!.id) fail(409, 'This is the version players download now. Publish a newer one before deleting it.');
+  await c.blobs.removePrefix(blobPath(v!, ''));
+  await c.store.remove('versions', v!.id);
+  await audit(c, 'version.delete', `${g.title} ${v!.version}`);
+}
 export async function versions(store: Store, gameId: string, all = false) {
   return (await store.list<Version>('versions', { gameId })).filter((v) => all || v.published).sort((a, b) => b.createdAt - a.createdAt);
 }
