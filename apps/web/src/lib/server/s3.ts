@@ -23,7 +23,16 @@ const unxml = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').repla
 export const s3Blobs = (): Blobs => ({
   uploadUrl: (p) => signed('PUT', p),
   downloadUrl: (p) => signed('GET', p),
-  async size(p) { const { client, object } = s3(); const r = await client.fetch(object(p), { method: 'HEAD' }); return r.ok ? Number(r.headers.get('content-length')) : null; },
+  // Read the size from the bucket listing: a HEAD response can arrive without content-length.
+  async size(p) {
+    const { client, bucket } = s3();
+    const q = new URLSearchParams({ 'list-type': '2', prefix: p });
+    const xml = await (await must(await client.fetch(`${bucket}?${q}`))).text();
+    for (const [, item] of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+      if (unxml(item!.match(/<Key>([^<]*)<\/Key>/)?.[1] ?? '') === p) return Number(item!.match(/<Size>(\d+)<\/Size>/)?.[1]);
+    }
+    return null;
+  },
   async removePrefix(prefix) {
     const { client, bucket, object } = s3();
     let token = '';

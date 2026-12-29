@@ -174,7 +174,10 @@ export async function publishVersion(c: Ctx, versionId: string) {
   if (!v) fail(404, 'Version not found.');
   const g = await manageable(c, v!.gameId);
   if (v!.published) fail(409, 'Already published.');
-  for (const f of v!.files) if ((await c.blobs.size(blobPath(v!, f.path))) !== f.size) fail(409, `Incomplete upload: ${f.path}`);
+  for (const f of v!.files) {
+    const stored = await c.blobs.size(blobPath(v!, f.path));
+    if (stored !== f.size) fail(409, `Incomplete upload: ${f.path} (expected ${f.size} bytes, ${stored === null ? 'file not found in storage' : `found ${stored}`})`);
+  }
   await c.store.update('versions', v!.id, { published: true, publishedAt: Date.now() });
   await c.store.update('games', g.id, { currentVersion: v!.version, updatedAt: Date.now() });
   const followers = new Set([...await c.store.list<any>('library', { gameId: g.id }), ...await c.store.list<any>('wishlist', { gameId: g.id })].map((x) => x.userId));
