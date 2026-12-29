@@ -26,15 +26,26 @@ export function Overview() {
 }
 export function Users() {
   const [q, setQ] = useState('');
-  const { data, error, reload } = useLoad<User[]>(`admin/users?q=${encodeURIComponent(q)}`);
+  const { data, error, reload } = useLoad<(User & { verified: boolean })[]>(`admin/users?q=${encodeURIComponent(q)}`);
   const { run, note } = useAction();
   const { user: me } = useSession();
   const patch = (id: string, body: object) => run(async () => { await api(`admin/users/${id}`, 'PATCH', body); await reload(); return 'Saved.'; });
+  const act = (path: string, done: string) => run(async () => { await api(path, 'POST'); await reload(); return done; });
   return <>
     <h1>Users</h1>
+    <details><summary>Add a user</summary>
+      <form className="stack" onSubmit={(e) => { const el = e.currentTarget; const f = form(e); run(async () => { const r = await api('admin/users', 'POST', f); el.reset(); await reload(); return !r.needsPassword ? 'User added as verified.' : r.emailed ? 'User added as verified. We emailed them a link to set a password.' : 'User added as verified, but the email failed. They can use Forgot password.'; }); }}>
+        <label>Email<input name="email" type="email" required autoComplete="off" /></label>
+        <label>Username<input name="username" required minLength={3} maxLength={20} pattern="[A-Za-z0-9_]+" autoComplete="off" /></label>
+        <label>Password (leave empty to email them a link)<input name="password" type="password" minLength={8} autoComplete="new-password" /></label>
+        <button className="btn">Add verified user</button>
+      </form>
+    </details>
     <input type="search" placeholder="Search by name or email" value={q} onChange={(e) => setQ(e.target.value)} />{note}{error && <p className="note err">{error}</p>}
     <div className="scroll"><table><thead><tr><th>User</th><th>Role</th><th>Position</th><th>Featured</th><th>Status</th></tr></thead><tbody>
-      {data?.map((u) => <tr key={u.id}><td><strong>{u.username}</strong><br /><small>{u.email}, {date(u.createdAt)}</small></td>
+      {data?.map((u) => <tr key={u.id}><td><strong>{u.username}</strong><br /><small>{u.email}, {date(u.createdAt)}</small><br />{u.verified ? <small>Verified</small> : <><small>Not verified</small>{' '}
+          <button className="link" onClick={() => act(`admin/users/${u.id}/verify`, `${u.username} is now verified.`)}>Mark verified</button>{' '}
+          <button className="link" onClick={() => act(`admin/users/${u.id}/verify-email`, `Verification email sent to ${u.email}.`)}>Send verification email</button></>}</td>
         <td><select aria-label="Role" value={u.role} disabled={u.id === me?.id || (me?.role !== 'owner' && isAdmin(u.role))} onChange={(e) => patch(u.id, { role: e.target.value })}>{Object.entries(ROLE_LABEL).filter(([v]) => me?.role === 'owner' || isAdmin(u.role) || v === 'user' || v === 'developer').map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></td>
         <td><input aria-label="Position" defaultValue={u.position} onBlur={(e) => e.target.value !== (u.position ?? '') && patch(u.id, { position: e.target.value })} /></td>
         <td><input type="checkbox" aria-label="Featured developer" checked={!!u.featured} onChange={(e) => patch(u.id, { featured: e.target.checked })} /></td>

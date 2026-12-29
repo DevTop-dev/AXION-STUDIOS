@@ -28,6 +28,21 @@ async function context(req: NextRequest): Promise<S.Ctx> {
   return { store, blobs, identity: { uid: t.uid, email: t.email ?? '', verified, authTime: t.auth_time, codeRequired }, me };
 }
 
+const accounts: S.Accounts = {
+  async verified(ids) {
+    const out = new Set<string>();
+    for (let i = 0; i < ids.length; i += 100) {
+      const { users } = await adminAuth().getUsers(ids.slice(i, i + 100).map((uid) => ({ uid })));
+      for (const u of users) if (u.emailVerified) out.add(u.uid);
+    }
+    return out;
+  },
+  create: async (email, password) => (await adminAuth().createUser({ email, password, emailVerified: true })).uid,
+  markVerified: async (uid) => { await adminAuth().updateUser(uid, { emailVerified: true }); },
+  verifyLink: (email) => adminAuth().generateEmailVerificationLink(email),
+  passwordLink: (email) => adminAuth().generatePasswordResetLink(email),
+};
+
 type H = (c: S.Ctx, p: string[], body: any, q: URLSearchParams) => Promise<unknown>;
 const routes: [string, RegExp, H][] = [
   ['GET', /^me$/, async (c) => ({ user: c.me, verified: !!c.identity?.verified, codeRequired: !!c.identity?.codeRequired, mail: mailReady() })],
@@ -59,7 +74,10 @@ const routes: [string, RegExp, H][] = [
   ['POST', /^manage\/games\/([\w-]+)\/versions$/, (c, [id], b) => S.createVersion(c, id!, b)],
   ['POST', /^manage\/versions\/([\w-]+)\/publish$/, (c, [id]) => S.publishVersion(c, id!)],
 
-  ['GET', /^admin\/users$/, (c, _, __, q) => S.adminUsers(c, q.get('q') ?? '')],
+  ['GET', /^admin\/users$/, (c, _, __, q) => S.adminUsers(c, q.get('q') ?? '', accounts)],
+  ['POST', /^admin\/users$/, (c, _, b) => S.adminCreateUser(c, b, accounts)],
+  ['POST', /^admin\/users\/([\w-]+)\/verify$/, (c, [id]) => S.adminVerification(c, id!, 'mark', accounts)],
+  ['POST', /^admin\/users\/([\w-]+)\/verify-email$/, (c, [id]) => S.adminVerification(c, id!, 'send', accounts)],
   ['PATCH', /^admin\/users\/([\w-]+)$/, (c, [id], b) => S.adminUpdateUser(c, id!, b)],
   ['GET', /^admin\/analytics$/, (c) => S.analytics(c)],
   ['GET', /^admin\/news$/, async (c) => { S.requireRole(c, 'admin'); return (await c.store.list<any>('news')).sort((a, b) => b.publishedAt - a.publishedAt); }],

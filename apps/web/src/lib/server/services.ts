@@ -1,7 +1,8 @@
 // All business rules and permission checks live here. Client-side checks are only for display.
 import { randomUUID, createPrivateKey, sign } from 'node:crypto';
 import type { Store, Blobs } from './store.ts';
-import { welcome, mailReply } from './comms.ts';
+import { welcome, mailReply, accountMail } from './comms.ts';
+import { mailReady } from './mail.ts';
 import { PLATFORMS, isAdmin, type User, type Game, type Version, type News, type Ticket, type Role, type BuildFile, type Platform } from '../../../../../packages/shared/src/index.ts';
 
 export class ApiError extends Error { status: number; constructor(status: number, msg: string) { super(msg); this.status = status; } }
@@ -319,10 +320,68 @@ export async function replyTicket(c: Ctx, id: string, b: any) {
 }
 
 /* ---------- admin ---------- */
-export async function adminUsers(c: Ctx, q: string) {
+/** The sign-in accounts (Firebase Auth), passed in by the API route. */
+export type Accounts = {
+  verified: (ids: string[]) => Promise<Set<string>>;
+  create: (email: string, password: string) => Promise<string>;
+  markVerified: (uid: string) => Promise<void>;
+  verifyLink: (email: string) => Promise<string>;
+  passwordLink: (email: string) => Promise<string>;
+};
+export async function adminUsers(c: Ctx, q: string, accounts: Accounts) {
   requireRole(c, 'admin');
   const s = q.toLowerCase();
-  return (await c.store.list<User>('users')).filter((u) => !s || u.username.toLowerCase().includes(s) || u.email.toLowerCase().includes(s)).sort((a, b) => b.createdAt - a.createdAt).slice(0, 200);
+  const list = (await c.store.list<User>('users')).filter((u) => !s || u.username.toLowerCase().includes(s) || u.email.toLowerCase().includes(s)).sort((a, b) => b.createdAt - a.createdAt).slice(0, 200);
+  const ok = await accounts.verified(list.map((u) => u.id));
+  return list.map((u) => ({ ...u, verified: ok.has(u.id) }));
+}
+// the owner address can only be handled by the owner: a verified account with it becomes owner
+const ownerOnly = (me: User, email: string, role: Role = 'user') => {
+  const owner = process.env.OWNER_EMAIL?.toLowerCase();
+  if (me.role !== 'owner' && (email.toLowerCase() === owner || role === 'owner' || (role === 'admin' && me.email !== email))) fail(403, 'Only the owner can do this for that account.');
+};
+/** An administrator adds somebody: the account starts out verified. */
+export async function adminCreateUser(c: Ctx, b: any, accounts: Accounts) {
+  const me = requireRole(c, 'admin');
+  const email = str(b.email, 'email', 200, 5).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Invalid email address.');
+  ownerOnly(me, email);
+  const name = str(b.username, 'username', 20, 3);
+  if (!/^[A-Za-z0-9_]+$/.test(name)) fail(400, 'Username may contain only letters, numbers and _.');
+  const password = typeof b.password === 'string' ? b.password : '';
+  if (password && (password.length < 8 || password.length > 100)) fail(400, 'The password needs at least 8 characters.');
+  if (!password && !mailReady()) fail(503, 'Email is not set up, so type a password for this user.');
+  const key = name.toLowerCase();
+  await c.store.create('usernames', key, { uid: '' }).catch(() => fail(409, 'This username is taken.'));
+  let uid: string;
+  try {
+    uid = await accounts.create(email, password || randomUUID());
+  } catch (e: any) {
+    await c.store.remove('usernames', key);
+    if (e?.code === 'auth/email-already-exists') fail(409, 'An account with this email already exists.');
+    throw e;
+  }
+  await c.store.set('usernames', key, { uid });
+  await c.store.set('users', uid, { email, username: name, role: 'user', suspended: false, createdAt: Date.now(), newsletter: false });
+  await audit(c, 'user.create', name);
+  let emailed = false;
+  if (!password) emailed = await accountMail(email, 'Your AXION account is ready', `Hi ${name},\n\nan AXION account has been created for you. Choose your password to sign in.`, { label: 'Set password', url: await accounts.passwordLink(email) }).catch((e) => { console.error(e); return false; });
+  return { id: uid, emailed, needsPassword: !password };
+}
+export async function adminVerification(c: Ctx, id: string, action: 'mark' | 'send', accounts: Accounts) {
+  const me = requireRole(c, 'admin');
+  const u = (await c.store.get<User>('users', id)) ?? fail(404, 'User not found.');
+  ownerOnly(me, u.email, u.role);
+  if ((await accounts.verified([id])).has(id)) fail(400, 'This email is already verified.');
+  if (action === 'mark') await accounts.markVerified(id);
+  else {
+    if (!mailReady()) fail(503, 'Email is not configured yet.');
+    const old = await c.store.get<any>('verifymails', id);
+    if (old && Date.now() - old.at < 60_000) fail(429, 'Wait a minute before sending another email.');
+    await accountMail(u.email, 'Verify your email address', 'Confirm that this address is yours to unlock downloads and reviews.', { label: 'Verify email', url: await accounts.verifyLink(u.email) });
+    await c.store.set('verifymails', id, { at: Date.now() });
+  }
+  await audit(c, `user.verify.${action}`, u.username);
 }
 export async function adminUpdateUser(c: Ctx, id: string, b: any) {
   const me = requireRole(c, 'admin');

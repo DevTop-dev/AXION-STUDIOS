@@ -219,3 +219,20 @@ ok('admin edits site text and the studio rating; a Game Builder cannot');
 }
 ok('macOS and Windows builds are served separately');
 console.log(`\n${passed} test groups passed.`);
+
+/* administrators can add verified users and handle verification */
+const added = await must(admin.token, 'admin/users', 'POST', { email: 'added@example.com', username: 'added_one', password: 'test-password-1' });
+assert.equal((await must(admin.token, 'admin/users?q=added_one'))[0].verified, true);
+assert.equal((await call(admin.token, 'admin/users', 'POST', { email: 'added@example.com', username: 'other_name' })).status, 409);
+assert.equal((await call(admin.token, 'admin/users', 'POST', { email: 'new@example.com', username: 'added_one' })).status, 409);
+assert.equal((await call(null, 'admin/users', 'POST', { email: 'x@example.com', username: 'nobody' })).status, 401);
+assert.equal((await must(admin.token, 'admin/users', 'POST', { email: 'linked@example.com', username: 'other_name' })).emailed, true);
+assert.equal((await call(admin.token, `admin/users/${added.id}/verify`, 'POST')).status, 400);
+const plain = (await post(`${ID}/accounts:signUp?key=demo`, { email: 'plain@example.com', password: 'test-password-1', returnSecureToken: true })).idToken;
+const plainId = (await must(plain, 'me', 'POST', { username: 'plain_one' })).id;
+assert.equal((await call(plain, `admin/users/${plainId}/verify`, 'POST')).status, 403);
+await must(admin.token, `admin/users/${plainId}/verify-email`, 'POST');
+assert.equal((await call(admin.token, `admin/users/${plainId}/verify-email`, 'POST')).status, 429);
+await must(admin.token, `admin/users/${plainId}/verify`, 'POST');
+assert.equal((await must(admin.token, 'admin/users?q=plain_one'))[0].verified, true);
+console.log('ok - admin can add verified users and send verification emails');

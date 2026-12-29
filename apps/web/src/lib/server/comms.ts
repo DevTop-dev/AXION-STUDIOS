@@ -38,6 +38,11 @@ export async function welcome(user: User) {
   await sendMail([{ from: 'support', to: user.email, subject: 'Welcome to AXION STUDIOS', text: `Hi ${user.username},\n\nyour AXION account has been created. You can now wishlist games, write reviews and sign in to the launcher.`, link: { label: 'Open your account', url: `${siteUrl()}/account` } }])
     .catch((e) => console.error(e)); // a mail hiccup must not undo the registration
 }
+export async function accountMail(to: string, subject: string, text: string, link: { label: string; url: string }) {
+  if (!mailReady()) return false;
+  await sendMail([{ from: 'support', to, subject, text, link }]);
+  return true;
+}
 export async function sendVerification(c: Ctx, link: (email: string) => Promise<string>) {
   const id = c.identity ?? fail(401, 'Please sign in.');
   if (id.verified) return;
