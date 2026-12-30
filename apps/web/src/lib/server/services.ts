@@ -1,9 +1,9 @@
 // All business rules and permission checks live here. Client-side checks are only for display.
-import { randomUUID, createPrivateKey, sign } from 'node:crypto';
+import { randomUUID, randomBytes, createPrivateKey, sign } from 'node:crypto';
 import type { Store, Blobs } from './store.ts';
 import { welcome, mailReply, accountMail } from './comms.ts';
 import { mailReady } from './mail.ts';
-import { PLATFORMS, isAdmin, type User, type Game, type Version, type News, type Ticket, type Role, type BuildFile, type Platform } from '../../../../../packages/shared/src/index.ts';
+import { PLATFORMS, isAdmin, type User, type Game, type Version, type News, type Ticket, type Role, type BuildFile, type Platform, type World } from '../../../../../packages/shared/src/index.ts';
 
 export class ApiError extends Error { status: number; constructor(status: number, msg: string) { super(msg); this.status = status; } }
 export type Identity = { uid: string; email: string; verified: boolean; authTime: number; codeRequired: boolean };
@@ -67,9 +67,35 @@ export async function team(store: Store) {
 }
 
 /* ---------- games ---------- */
-export async function listGames(c: Pick<Ctx, 'store'>) {
-  return (await c.store.list<Game>('games', { published: true })).sort((a, b) => b.createdAt - a.createdAt);
+/** The one rule for who sees a game. Public pages ask with no user and get only what everyone may see. */
+export function canSee(c: Partial<Pick<Ctx, 'me' | 'identity'>>, g: Game): boolean {
+  const see = g.visibility ?? 'everyone';
+  if (see === 'everyone') return true;
+  const u = c.identity?.codeRequired ? null : c.me;
+  if (!u || u.suspended) return false;
+  if (isAdmin(u.role) || g.members.includes(u.id)) return true;
+  if (see === 'users') return true;
+  if (see === 'builders') return u.role === 'developer';
+  if (see === 'people') return !!g.viewers?.includes(u.username.toLowerCase());
+  return false;
 }
+export async function listGames(c: Pick<Ctx, 'store'> & Partial<Pick<Ctx, 'me' | 'identity'>>) {
+  return (await c.store.list<Game>('games', { published: true })).filter((g) => canSee(c, g)).sort((a, b) => b.createdAt - a.createdAt);
+}
+/** Everything that only some may see, for the signed-in visitor. */
+export async function restrictedGames(c: Ctx) {
+  requireUser(c);
+  return (await listGames(c)).filter((g) => (g.visibility ?? 'everyone') !== 'everyone');
+}
+export async function restrictedGame(c: Ctx, slug: string) {
+  const g = (await restrictedGames(c)).find((x) => x.slug === slug) ?? fail(404, 'Game not found.');
+  return { game: g, versions: (await versions(c.store, g.id)).map((v) => ({ ...v, files: [] })), reviews: (await c.store.list<any>('reviews', { gameId: g.id })).sort((a, b) => b.at - a.at) };
+}
+const viewerNames = (v: unknown) => {
+  const list = [...new Set(str(Array.isArray(v) ? v.join(',') : v, 'people', 2000).split(/[\s,;]+/).filter(Boolean).map((s) => s.toLowerCase()))];
+  if (list.length > 100 || list.some((n) => !/^[a-z0-9_]{3,20}$/.test(n))) fail(400, 'People: up to 100 usernames, separated by commas.');
+  return list;
+};
 const canManage = (u: User | null, g: Game) => !!u && !u.suspended && (isAdmin(u.role) || (u.role === 'developer' && g.members.includes(u.id)));
 export async function manageable(c: Ctx, gameId: string) {
   requireRole(c, 'developer', 'admin');
@@ -106,6 +132,9 @@ export async function saveGame(c: Ctx, id: string | null, b: any) {
     screenshots: (Array.isArray(b.screenshots) ? b.screenshots : []).slice(0, 12).map((s: unknown) => gameMedia(s, gid)).filter(Boolean),
     published: !!b.published,
     featured: isAdmin(c.me!.role) ? !!b.featured : old?.featured ?? false,
+    // who may see it is the studio's decision, not the project's
+    visibility: isAdmin(c.me!.role) && b.visibility !== undefined ? oneOf(b.visibility, ['everyone', 'users', 'builders', 'admins', 'people'] as const, 'visibility') : old?.visibility ?? 'everyone',
+    viewers: isAdmin(c.me!.role) && b.viewers !== undefined ? viewerNames(b.viewers) : old?.viewers ?? [],
     members: old?.members ?? [me.id],
     currentVersion: old?.currentVersion ?? '', downloads: old?.downloads ?? 0, ratingSum: old?.ratingSum ?? 0, ratingCount: old?.ratingCount ?? 0,
     createdAt: old?.createdAt ?? Date.now(), updatedAt: Date.now(),
@@ -201,7 +230,7 @@ export async function versions(store: Store, gameId: string, all = false) {
 /* ---------- launcher ---------- */
 async function playable(c: Ctx, gameId: string, platform?: Platform) {
   const g = await c.store.get<Game>('games', gameId);
-  if (!g || !g.published || g.status !== 'available') fail(404, 'This game is not available.');
+  if (!g || !g.published || g.status !== 'available' || !canSee(c, g)) fail(404, 'This game is not available.');
   // newest published build for the asking platform
   const v = (await versions(c.store, gameId)).find((x) => !platform || buildPlatform(x) === platform) ?? fail(404, platform === 'mac' ? 'No macOS version yet.' : 'No downloadable version yet.');
   return { g: g!, v };
@@ -246,7 +275,7 @@ export async function myData(c: Ctx) {
 export async function toggleWishlist(c: Ctx, gameId: string) {
   const u = requireVerified(c);
   const g = await c.store.get<Game>('games', gameId);
-  if (!g?.published) fail(404, 'Game not found.');
+  if (!g?.published || !canSee(c, g)) fail(404, 'Game not found.');
   const key = `${u.id}_${gameId}`;
   if (await c.store.get('wishlist', key)) { await c.store.remove('wishlist', key); return false; }
   await c.store.set('wishlist', key, { userId: u.id, gameId, at: Date.now() });
@@ -255,6 +284,8 @@ export async function toggleWishlist(c: Ctx, gameId: string) {
 export async function review(c: Ctx, gameId: string, b: any) {
   const u = requireVerified(c);
   const key = `${u.id}_${gameId}`;
+  const g = await c.store.get<Game>('games', gameId);
+  if (!g?.published || !canSee(c, g)) fail(404, 'Game not found.');
   if (!(await c.store.get('library', key))) fail(403, 'You can only review games you have downloaded.');
   const rating = Number(b.rating);
   if (!Number.isInteger(rating) || rating < 1 || rating > 5) fail(400, 'Rating must be 1-5.');
@@ -443,4 +474,30 @@ export async function analytics(c: Ctx) {
     activity: [...downloads.map((d) => ({ at: d.at, text: `download: ${d.title} ${d.version}` })), ...library.filter((l) => l.lastPlayedAt).map((l) => ({ at: l.lastPlayedAt, text: 'game launch' }))].sort((a, b) => b.at - a.at).slice(0, 30),
     audit: (await c.store.list<any>('audit')).sort((a, b) => b.at - a.at).slice(0, 100),
   };
+}
+
+/* ---------- worlds made in AXION Builder ---------- */
+// Sent without an account, so they are small, counted and checked.
+const WORLD_CODE = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export async function saveWorld(c: Ctx, b: any) {
+  const name = str(b.name, 'name', 60, 1);
+  const author = str(b.author, 'your name', 40, 1);
+  const data = str(b.data, 'world', 600_000, 2);
+  let world: any;
+  try { world = JSON.parse(data); } catch { fail(400, 'This is not a world.'); }
+  if (!Array.isArray(world?.pieces) || world.pieces.length < 1 || world.pieces.length > 8000 || !world.pieces.every((p: any) => Array.isArray(p) && typeof p[0] === 'string' && p.length >= 5)) fail(400, 'This is not a world.');
+  const hour = `worlds_${Math.floor(Date.now() / 3600_000)}`;
+  const count = await c.store.get<any>('limits', hour);
+  if ((count?.n ?? 0) >= 60) fail(429, 'Too many worlds were sent this hour. Try again later.');
+  await c.store.set('limits', hour, { n: (count?.n ?? 0) + 1 });
+  for (let i = 0; i < 5; i++) {
+    const id = [...randomBytes(8)].map((x) => WORLD_CODE[x % 32]).join('');
+    if (await c.store.get('worlds', id)) continue;
+    await c.store.set('worlds', id, { name, author, data, pieces: world.pieces.length, createdAt: Date.now() });
+    return { code: id };
+  }
+  return fail(500, 'Try again.');
+}
+export async function getWorld(store: Store, code: string): Promise<World | null> {
+  return /^[A-Z2-9]{8}$/.test(code) ? await store.get<World>('worlds', code) : null;
 }

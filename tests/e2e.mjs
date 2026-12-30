@@ -169,6 +169,32 @@ assert.equal((await call(second.token, `admin/users/${admin.id}`, 'PATCH', { sus
 assert.equal((await call(second.token, `admin/users/${dev.id}`, 'PATCH', { role: 'admin' })).status, 403);
 assert.equal((await call(second.token, `admin/users/${second.id}`, 'PATCH', { role: 'owner' })).status, 403);
 ok('the owner is protected; administrators cannot create admins or owners');
+const secret = await must(admin.token, 'manage/games', 'POST', { ...input, title: 'Builder Tool', featured: false, visibility: 'builders' });
+assert.equal(secret.visibility, 'builders');
+const names = async (t) => (await must(t, 'launcher/catalog')).games.map((g) => g.title);
+assert.ok((await names(dev.token)).includes('Builder Tool') && (await names(admin.token)).includes('Builder Tool'));
+assert.ok(!(await names(user.token)).includes('Builder Tool'));
+assert.equal((await call(user.token, `launcher/manifest/${secret.id}`)).status, 404);
+assert.equal((await call(user.token, `wishlist/${secret.id}`, 'POST')).status, 404);
+assert.equal((await call(null, 'games/restricted')).status, 401);
+assert.deepEqual(await must(user.token, 'games/restricted'), []);
+assert.equal((await call(user.token, `games/restricted/${secret.slug}`)).status, 404);
+assert.equal((await must(dev.token, `games/restricted/${secret.slug}`)).game.title, 'Builder Tool');
+assert.ok(!(await (await fetch(`${SITE}/games`)).text()).includes('Builder Tool'), 'not in the public page');
+assert.ok(!(await (await fetch(`${SITE}/games/${secret.slug}`)).text()).includes('Builder Tool'), 'nor at its address');
+await must(admin.token, `manage/games/${secret.id}`, 'PUT', { ...input, title: 'Builder Tool', visibility: 'people', viewers: 'Jatekos' });
+assert.ok((await names(user.token)).includes('Builder Tool') && !(await names(dev.token)).includes('Builder Tool'));
+assert.equal((await must(dev.token, `manage/games/${game.id}`, 'PUT', { ...input, visibility: 'admins' })).visibility, 'everyone');
+ok('visibility: a game is seen and downloaded only by those the admin chose');
+
+const world = JSON.stringify({ pieces: [['floor_grass', 0, 0, 0, 0], ['start', 0, 0, 0, 0]] });
+const { code } = await must(null, 'worlds', 'POST', { name: 'My world', author: 'Bela', data: world });
+assert.equal((await must(null, `worlds/${code}`)).data, world);
+assert.equal((await call(null, 'worlds', 'POST', { name: 'x', author: 'y', data: '{"pieces":5}' })).status, 400);
+assert.equal((await call(null, 'worlds/AAAAAAAA')).status, 404);
+assert.ok((await (await fetch(`${SITE}/world/${code}`)).text()).includes('My world'));
+ok('a world can be sent in, read back by its code and shown on its page');
+
 assert.equal((await call(admin.token, 'manage/games', 'POST', { ...input, title: 'No platform', platforms: [] })).status, 400);
 
 await must(admin.token, `admin/users/${user.id}`, 'PATCH', { suspended: true });

@@ -1,9 +1,14 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { api, useSession } from '@/lib/client';
 import { Poster, Empty } from '@/components/Shared';
 import { PLATFORM_LABEL, STATUS_LABEL, type Game, type Platform } from '@/lib/types';
 
-export default function Catalog({ games }: { games: Game[] }) {
+export default function Catalog({ games: open }: { games: Game[] }) {
+  const { signedIn, user } = useSession();
+  const [mine, setMine] = useState<Game[]>([]);
+  useEffect(() => { if (signedIn) api<Game[]>('games/restricted').then(setMine).catch(() => setMine([])); else setMine([]); }, [signedIn, user?.id]);
+  const games = [...open, ...mine];
   const [q, setQ] = useState(''); const [genre, setGenre] = useState(''); const [status, setStatus] = useState(''); const [sort, setSort] = useState('new'); const [platform, setPlatform] = useState('');
   const by: Record<string, (a: Game, b: Game) => number> = {
     new: (a, b) => b.createdAt - a.createdAt, popular: (a, b) => b.downloads - a.downloads, name: (a, b) => a.title.localeCompare(b.title, 'en'),

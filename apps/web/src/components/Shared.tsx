@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { mediaUrl, PLATFORM_LABEL, STATUS_LABEL, KIND_LABEL, type Game, type News } from '@/lib/types';
+import { mediaUrl, VISIBILITY_LABEL, PLATFORM_LABEL, STATUS_LABEL, KIND_LABEL, type Game, type News } from '@/lib/types';
 
 export const date = (v: string | number) => (v ? new Date(v).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }) : 'No date yet');
 export const platformText = (g: Game) => (g.platforms ?? []).map((p) => PLATFORM_LABEL[p]).join(', ');
@@ -9,6 +9,7 @@ export function Poster({ game }: { game: Game }) {
     <Link href={`/games/${game.slug}`} className="poster">
       <div className="art" style={game.cover ? { backgroundImage: `url(${mediaUrl(game.cover)})` } : undefined}>{!game.cover && <span>{game.title}</span>}</div>
       <strong>{game.title}</strong>
+      {!!game.visibility && game.visibility !== 'everyone' && <small>{VISIBILITY_LABEL[game.visibility]}</small>}
       <small>{platformText(game)}</small>
       <small>{game.genre}, {STATUS_LABEL[game.status].toLowerCase()}{rating(game) && `, ${rating(game)}`}</small>
     </Link>

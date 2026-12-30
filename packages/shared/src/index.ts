@@ -5,6 +5,9 @@ export const PLATFORMS = Object.keys(PLATFORM_LABEL) as Platform[];
 export const isAdmin = (r?: Role) => r === 'admin' || r === 'owner';
 export type GameStatus = 'coming_soon' | 'available' | 'in_development';
 export type NewsKind = 'news' | 'announcement' | 'update' | 'community';
+/** Who may see and download a game. Admins and the project's own members always can. */
+export type Visibility = 'everyone' | 'users' | 'builders' | 'admins' | 'people';
+export const VISIBILITY_LABEL: Record<Visibility, string> = { everyone: 'Everyone', users: 'Signed-in users', builders: 'Game Builders only', admins: 'Administrators only', people: 'Only the people listed' };
 export type TicketCategory = 'contact' | 'bug' | 'technical' | 'account';
 export interface User {
   id: string; email: string; username: string; role: Role; suspended: boolean; createdAt: number;
@@ -14,6 +17,7 @@ export interface Game {
   id: string; slug: string; title: string; tagline: string; description: string; genre: string;
   status: GameStatus; platforms: Platform[]; releaseDate: string; developer: string; cover: string; hero: string;
   screenshots: string[]; trailer: string; reqMin: string; reqRec: string; featured: boolean; published: boolean;
+  visibility?: Visibility; viewers?: string[];
   members: string[]; video?: string; studioRating?: number; currentVersion: string; downloads: number; ratingSum: number; ratingCount: number;
   createdAt: number; updatedAt: number;
 }
@@ -38,6 +42,8 @@ export const KIND_LABEL: Record<NewsKind, string> = { news: 'News', announcement
 export const ROLE_LABEL: Record<Role, string> = { user: 'User', developer: 'Game Builder', admin: 'Administrator', owner: 'Owner' };
 export const GENRES = ['Action', 'Adventure', 'RPG', 'Shooter', 'Strategy', 'Simulation', 'Horror', 'Racing', 'Puzzle', 'Platformer', 'Survival', 'Sports'];
 export const mediaUrl = (p?: string) => (p ? `/api/media/${p.split('/').map(encodeURIComponent).join('/')}` : '');
+/** A world made in AXION Builder and sent in. */
+export interface World { id: string; name: string; author: string; data: string; pieces: number; createdAt: number }
 export const SITE = { name: 'AXION', full: 'AXION STUDIOS', slogan: 'WE CREATE WORLDS.' };
 
 /** Every public text the admin can rewrite. key: [label in the dashboard, default text] */

@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { api, form, uploadImage, useAction } from '@/lib/client';
 import { useLoad } from './Panels';
 import { Empty } from '@/components/Shared';
-import { PLATFORMS, PLATFORM_LABEL, GENRES, STATUS_LABEL, mediaUrl, type Game, type Version } from '@/lib/types';
+import { PLATFORMS, PLATFORM_LABEL, GENRES, STATUS_LABEL, VISIBILITY_LABEL, mediaUrl, type Game, type Version } from '@/lib/types';
 
 export default function Games({ admin }: { admin: boolean }) {
   const { data, error, reload } = useLoad<Game[]>('manage/games');
@@ -11,7 +11,7 @@ export default function Games({ admin }: { admin: boolean }) {
   if (open) return <Editor key={open === 'new' ? 'new' : open.id} admin={admin} game={open === 'new' ? null : open} onSaved={(g) => { setOpen(g); reload(); }} onClose={() => { setOpen(null); reload(); }} />;
   return <><h1>Games</h1><button className="btn" onClick={() => setOpen('new')}>New game</button>{error && <p className="note err">{error}</p>}
     {data && !data.length && <Empty title="No projects yet">Create the first one with the New game button.</Empty>}
-    <ul className="rows">{data?.map((g) => <li key={g.id}><span>{g.title} <small>{STATUS_LABEL[g.status]}, {g.published ? 'published' : 'hidden'}, {g.currentVersion || 'no build'}</small></span><button className="link" onClick={() => setOpen(g)}>Edit</button></li>)}</ul></>;
+    <ul className="rows">{data?.map((g) => <li key={g.id}><span>{g.title} <small>{STATUS_LABEL[g.status]}, {g.published ? 'published' : 'hidden'}, {VISIBILITY_LABEL[g.visibility ?? 'everyone']}, {g.currentVersion || 'no build'}</small></span><button className="link" onClick={() => setOpen(g)}>Edit</button></li>)}</ul></>;
 }
 const AREAS: [keyof Game, string, number][] = [['description', 'Full description', 8], ['reqMin', 'Minimum requirements', 5], ['reqRec', 'Recommended requirements', 5]];
 function Editor({ game, admin, onSaved, onClose }: { game: Game | null; admin: boolean; onSaved: (g: Game) => void; onClose: () => void }) {
@@ -42,6 +42,8 @@ function Editor({ game, admin, onSaved, onClose }: { game: Game | null; admin: b
         <div className="shots">{shots.map((s) => <button type="button" key={s} title="Remove" onClick={() => setShots(shots.filter((x) => x !== s))}><img src={mediaUrl(s)} alt="Remove" /></button>)}</div>
       </> : <p>You can upload images and builds after the first save.</p>}
       <label className="check"><input type="checkbox" name="published" defaultChecked={game?.published} />Visible on the website</label>
+      {admin && <label>Who can see and download it<select name="visibility" defaultValue={game?.visibility ?? 'everyone'}>{Object.entries(VISIBILITY_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>}
+      {admin && <label>People (usernames, comma separated; used with &quot;Only the people listed&quot;)<input name="viewers" defaultValue={game?.viewers?.join(', ')} /></label>}
       {admin && <label>AXION rating, 0 to 5 (your studio&apos;s own score, 0 hides it)<input type="number" name="studioRating" min="0" max="5" step="0.1" defaultValue={game?.studioRating ?? 0} /></label>}
       {admin && <label className="check"><input type="checkbox" name="featured" defaultChecked={game?.featured} />Featured game</label>}
       <button className="btn" disabled={busy}>Save game</button>{note}
