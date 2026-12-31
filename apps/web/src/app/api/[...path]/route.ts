@@ -101,11 +101,15 @@ const routes: [string, RegExp, H][] = [
     const me = S.requireUser(c);
     const lib = await c.store.list<any>('library', { userId: me.id });
     const games = await S.listGames(c);
+    const news = await S.listNews(c.store);
     return {
+      news: news.slice(0, 6).map((n) => ({ slug: n.slug, title: n.title, excerpt: n.excerpt, kind: n.kind, cover: mediaUrl(n.cover), publishedAt: n.publishedAt })),
       user: { username: me.username, email: me.email, avatar: mediaUrl(me.avatar) },
       games: await Promise.all(games.map(async (g) => {
         const vs = (await S.versions(c.store, g.id)).filter((v) => (v.platform ?? 'windows') === platform);
         return { id: g.id, slug: g.slug, title: g.title, tagline: g.tagline, status: g.status, featured: g.featured, version: vs[0]?.version ?? '', platforms: g.platforms, cover: mediaUrl(g.cover),
+          hero: mediaUrl(g.hero), screenshots: (g.screenshots ?? []).map(mediaUrl), description: g.description, genre: g.genre, developer: g.developer, releaseDate: g.releaseDate,
+          trailer: g.trailer, reqMin: g.reqMin, reqRec: g.reqRec,
           lastPlayedAt: lib.find((l) => l.gameId === g.id)?.lastPlayedAt ?? 0, patchNotes: vs.map((v) => ({ version: v.version, changelog: v.changelog })),
           size: vs[0]?.files.reduce((n, f) => n + f.size, 0) ?? 0 };
       })),

@@ -12,7 +12,8 @@ app.whenReady().then(() => {
   const data = app.getPath('userData');
   const defaults = { server: require('../config.json').server, libraryDir: path.join(data, 'games'), autoUpdate: true };
   const settingsFile = path.join(data, 'settings.json');
-  let settings; try { settings = { ...defaults, ...JSON.parse(fs.readFileSync(settingsFile, 'utf8')) }; } catch { settings = defaults; }
+  let settings; // there is no settings screen: only an install folder chosen in an older version is kept, so those games stay where they are
+  try { settings = { ...defaults, libraryDir: JSON.parse(fs.readFileSync(settingsFile, 'utf8')).libraryDir ?? defaults.libraryDir }; } catch { settings = defaults; }
 
   const sessionFile = path.join(data, 'session.bin');
   let memory = null; // without OS encryption the token is never written to disk
@@ -75,17 +76,16 @@ app.whenReady().then(() => {
     repair: async (id) => engine().verify(id),
     launch: async (id, version) => engine().launch(id, version),
     register: async () => shell.openExternal(`${session.server()}/signup`),
-    chooseDir: async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? null : path.join(r.filePaths[0], 'AxionGames'); },
-    saveSettings: async (patch) => {
-      const url = new URL(String(patch.server ?? settings.server));
-      if (url.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('The server address must use https.');
-      settings = { ...settings, server: url.origin, libraryDir: String(patch.libraryDir ?? settings.libraryDir), autoUpdate: !!(patch.autoUpdate ?? settings.autoUpdate) };
-      fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2));
+    // only the website itself and YouTube trailers may be opened from the launcher
+    openLink: async (target) => {
+      const u = new URL(String(target), session.server());
+      if (u.origin !== new URL(session.server()).origin && !(u.protocol === 'https:' && ['www.youtube.com', 'youtube.com', 'youtu.be'].includes(u.hostname))) throw new Error('This link cannot be opened.');
+      await shell.openExternal(u.href);
     },
   };
   for (const [name, fn] of Object.entries(handlers)) ipcMain.handle(name, async (_e, ...args) => { try { return { ok: await fn(...args) }; } catch (e) { return { error: e.message }; } });
 
-  win = new BrowserWindow({ width: 1180, height: 760, minWidth: 900, minHeight: 600, backgroundColor: '#08080a', autoHideMenuBar: true, title: 'AXION Launcher',
+  win = new BrowserWindow({ width: 1280, height: 800, minWidth: 900, minHeight: 600, backgroundColor: '#08080a', autoHideMenuBar: true, title: 'AXION Launcher',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
